@@ -7,11 +7,12 @@
   <img src="https://img.shields.io/pypi/pyversions/quantumsafe-scan?style=flat-square&logo=python&logoColor=white" alt="Python versions">
   <a href="https://github.com/Danny-397/Quantum-Safe-Scan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Danny-397/Quantum-Safe-Scan/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI status"></a>
   <a href="https://github.com/Danny-397/Quantum-Safe-Scan/tags"><img src="https://img.shields.io/github/v/tag/Danny-397/Quantum-Safe-Scan?style=flat-square&logo=github&label=version&color=5b73e8" alt="Latest version"></a>
-  <a href="https://github.com/Danny-397/Quantum-Safe-Scan/stargazers"><img src="https://img.shields.io/github/stars/Danny-397/Quantum-Safe-Scan?style=flat-square&logo=github" alt="Stars"></a>
+  <a href="https://github.com/Danny-397/Quantum-Safe-Scan"><img src="https://img.shields.io/github/stars/Danny-397/Quantum-Safe-Scan?style=flat-square&logo=github" alt="Stars"></a>
   <img src="https://img.shields.io/github/last-commit/Danny-397/Quantum-Safe-Scan?style=flat-square&color=555" alt="Last commit">
   <img src="https://img.shields.io/github/license/Danny-397/Quantum-Safe-Scan?style=flat-square&color=3fb950" alt="License: MIT">
+  <a href="https://doi.org/10.5281/zenodo.23843488"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23843488-5b73e8?style=flat-square" alt="DOI 10.5281/zenodo.23843488"></a>
   <br>
-  <img src="https://img.shields.io/badge/tests-559%20passing-3fb950?style=flat-square&logo=pytest&logoColor=white" alt="559 tests passing">
+  <img src="https://img.shields.io/badge/tests-560%20passing-3fb950?style=flat-square&logo=pytest&logoColor=white" alt="560 tests passing">
   <img src="https://img.shields.io/badge/benchmark-100%25%20precision-3fb950?style=flat-square" alt="100% precision on benchmark">
   <img src="https://img.shields.io/badge/SARIF%202.1.0-schema--validated-3fb950?style=flat-square" alt="SARIF schema-validated">
   <img src="https://img.shields.io/badge/NIST-FIPS%20203%2F204%2F205-5b73e8?style=flat-square" alt="NIST FIPS 203/204/205">
@@ -812,7 +813,7 @@ docker compose up --build
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                     # 559 tests; in-memory DB, no setup
+pytest -q                     # 560 tests; in-memory DB, no setup
 ```
 
 Seed a demo account so the dashboard is populated:
@@ -926,6 +927,15 @@ exports); a paid tier would be the things that only make sense for an
 organization — scheduled re-scans with drift alerts, multi-repo/org dashboards,
 SSO, and audit-ready CBOM history for compliance. Those are operational features,
 not gates on the core detection, which is the part that should always be open.
+
+## Citing
+
+Every release is archived on Zenodo. To cite QuantumSafe, use
+[10.5281/zenodo.23843488](https://doi.org/10.5281/zenodo.23843488), which always
+resolves to the newest version; v0.3.1 on its own is
+[10.5281/zenodo.23843498](https://doi.org/10.5281/zenodo.23843498). GitHub's
+"Cite this repository" button reads the same details from
+[CITATION.cff](CITATION.cff).
 
 ## License
 

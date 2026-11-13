@@ -228,12 +228,26 @@
   //  LANDING
   // =========================================================================
   function initLanding() {
-    // Pre-warm the API to hide cold starts on hosted backends. Bounded, because
-    // an unreachable host otherwise leaves this request pending for the life of
-    // the page — which stalls load indicators and headless renderers.
-    try {
-      fetch(API_BASE + "/health", { signal: AbortSignal.timeout(8000) }).catch(() => {});
-    } catch (_) { /* AbortSignal.timeout is unsupported on older browsers */ }
+    // Pre-warm the API to hide cold starts on hosted backends, once the visitor
+    // reaches for a server-side scan (the Codebase or Website tab, or their
+    // inputs). Not on page load: Render's 750 free instance-hours are shared by
+    // every backend on the account, each wake costs at least 15 minutes, and the
+    // Snippet scanner runs in the browser. Bounded, because an unreachable host
+    // otherwise leaves this request pending for the life of the page — which
+    // stalls load indicators and headless renderers.
+    let woke = false;
+    const wake = (e) => {
+      if (woke || !e.target.closest("#scan-repo, #scan-url, #scan-tab-repo, #scan-tab-url")) return;
+      woke = true;
+      try {
+        fetch(API_BASE + "/health", { signal: AbortSignal.timeout(8000) }).catch(() => {});
+      } catch (_) { /* AbortSignal.timeout is unsupported on older browsers */ }
+    };
+    const scanArea = $("#scan");
+    if (scanArea && !navigator.webdriver) {
+      ["pointerover", "focusin", "touchstart"].forEach((t) =>
+        scanArea.addEventListener(t, wake, { passive: true }));
+    }
 
     // Click the install command to copy it.
     const copyBtn = $("#copy-install");
@@ -1309,6 +1323,16 @@
   //  SCAN DETAIL
   // =========================================================================
   let sdCache = [];
+  // With no scan loaded, the export buttons and migration link have nothing
+  // to act on; leaving them live made them look broken rather than empty.
+  function disableScanActions() {
+    $$("[data-export]").forEach((btn) => {
+      btn.disabled = true;
+      btn.title = "Run or open a scan first";
+    });
+    const link = $("#sd-migration-link");
+    if (link) { link.removeAttribute("href"); link.hidden = true; }
+  }
   async function initScanDetail() {
     const id = new URLSearchParams(location.search).get("id");
     const authed = !!getToken();
@@ -1330,6 +1354,7 @@
         showMsg($("#global-msg"), err.message);
         const b = $("#sd-body");
         if (b) b.innerHTML = `<tr><td colspan="5" class="empty">Couldn't load this scan.</td></tr>`;
+        disableScanActions();
       }
       return;
     }
@@ -1340,6 +1365,7 @@
     if (!held || !held.report) {
       const b = $("#sd-body");
       if (b) b.innerHTML = `<tr><td colspan="5" class="empty">No scan to show — <a href="index.html#scan">run one from the home page</a>.</td></tr>`;
+      disableScanActions();
       return;
     }
     const report = held.report;
