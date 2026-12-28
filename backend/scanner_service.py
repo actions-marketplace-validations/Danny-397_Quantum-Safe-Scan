@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 
 from werkzeug.utils import secure_filename
 
@@ -32,8 +33,9 @@ def scan_repo_url(url: str) -> dict:
     URL validation / sanitization happens inside quantumsafe.scanner.scan_repo
     (https-only github.com, no traversal), which raises ValueError on bad input.
     """
-    findings = scan_repo(url, scan_deps=True, reachability=True)
-    return build_report(findings, url)
+    coverage: dict = {}
+    findings = scan_repo(url, scan_deps=True, reachability=True, coverage=coverage)
+    return build_report(findings, url, coverage=coverage)
 
 
 def scan_upload(file_storage) -> dict:
@@ -52,10 +54,17 @@ def scan_upload(file_storage) -> dict:
 
         extract_dir = os.path.join(tmp_dir, "src")
         os.makedirs(extract_dir, exist_ok=True)
-        _safe_extract(zip_path, extract_dir)
+        try:
+            _safe_extract(zip_path, extract_dir)
+        except (zipfile.BadZipFile, zlib.error, EOFError):
+            raise ValueError("That file isn't a valid .zip archive, or it is damaged.") from None
+        except (RuntimeError, NotImplementedError):  # what zipfile raises for these
+            raise ValueError("Password-protected or unusually compressed .zip files can't be "
+                             "scanned. Re-zip it without a password.") from None
 
-        findings = scan_path(extract_dir, scan_deps=True, reachability=True)
-        return build_report(findings, filename)
+        coverage: dict = {}
+        findings = scan_path(extract_dir, scan_deps=True, reachability=True, coverage=coverage)
+        return build_report(findings, filename, coverage=coverage)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -95,6 +104,7 @@ def persist_scan(user_id: int, report: dict) -> Scan:
         medium_count=s["medium"],
         low_count=s["low"],
         findings_json=_dump_findings(report["findings"]),
+        coverage_json=_dump_findings(report["coverage"]) if report.get("coverage") else None,
     )
     db.session.add(scan)
     db.session.flush()  # get scan.id

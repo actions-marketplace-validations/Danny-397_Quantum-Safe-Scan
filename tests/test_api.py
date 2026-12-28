@@ -219,9 +219,22 @@ def test_anonymous_export_sarif(client):
     assert '"version": "2.1.0"' in text and "runs" in text
 
 
+def test_export_carries_the_real_package_version(client):
+    from quantumsafe import __version__
+
+    r = client.post("/api/v1/export", json={"report": _anon_report(client), "format": "json"})
+    assert r.status_code == 200 and r.get_json()["version"] == __version__
+
+
 def test_anonymous_export_rejects_bad_format(client):
     r = client.post("/api/v1/export", json={"report": _anon_report(client), "format": "docx"})
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize("report", [{"summary": "x"}, {"risk_score": float("inf")}])
+def test_malformed_report_is_a_400_not_a_crash(client, report):
+    for path in ("/api/v1/export", "/api/v1/migration"):
+        assert client.post(path, json={"report": report}).status_code == 400
 
 
 def test_save_after_login_persists_held_report(client):
@@ -254,3 +267,31 @@ def test_delete_account_removes_data(auth_client):
     assert client.delete("/api/v1/user/account", headers=headers).status_code == 200
     # token now resolves to a deleted user -> unauthorized
     assert client.get("/api/v1/overview", headers=headers).status_code == 401
+
+
+def test_saved_scan_keeps_coverage_and_reports_cnsa2(auth_client):
+    client, headers = auth_client
+    key = client.post("/api/v1/user/apikey", headers=headers).get_json()["api_key"]
+    report = {
+        "target": "./p", "risk_score": 30, "risk_band": "Medium",
+        "summary": {"high": 1, "medium": 0, "low": 0},
+        "findings": [{"file_path": "a.py", "line_number": 1, "algorithm": "RSA",
+                      "risk_level": "HIGH", "recommendation": "ML-KEM", "nist_reference": "",
+                      "complexity": "High", "family": "rsa", "why": ""}],
+        "coverage": {"files_scanned": 3, "languages": {"python": 3}, "skipped": {"too_large": 1},
+                     "passes": {"dependencies": True}, "not_inspected": ["Live services"],
+                     "note": "No findings does not mean quantum-safe.", "junk": "x" * 10_000},
+    }
+    sid = client.post("/api/v1/scan/import", headers={"X-API-Key": key},
+                      json={"report": report}).get_json()["scan_id"]
+    scan = client.get(f"/api/v1/scans/{sid}", headers=headers).get_json()["scan"]
+    assert scan["coverage"]["files_scanned"] == 3 and "junk" not in scan["coverage"]
+    assert scan["cnsa2"]["not_allowed"] == 1 and scan["cnsa2"]["algorithms"] == ["RSA"]
+    html = client.get(f"/api/v1/scans/{sid}/export?format=html", headers=headers).get_data(as_text=True)
+    assert "CNSA 2.0:" in html and "Coverage" in html
+    # A report without coverage (older CLI) still saves and still gets the CNSA line.
+    del report["coverage"]
+    sid = client.post("/api/v1/scan/import", headers={"X-API-Key": key},
+                      json={"report": report}).get_json()["scan_id"]
+    scan = client.get(f"/api/v1/scans/{sid}", headers=headers).get_json()["scan"]
+    assert "coverage" not in scan and scan["cnsa2"]["not_allowed"] == 1

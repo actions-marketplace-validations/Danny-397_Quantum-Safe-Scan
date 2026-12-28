@@ -18,6 +18,7 @@ from sqlalchemy import func
 from auth import api_key_or_jwt, current_user, optional_user, send_email
 from extensions import db, limiter
 from models import Scan, User, generate_api_key
+from quantumsafe import __version__
 from quantumsafe.recommender import recommend
 from quantumsafe.reporter import build_report, to_badge_svg, to_cbom, to_html, to_sarif
 from quantumsafe.scanner import EXT_TO_LANG, scan_path
@@ -85,6 +86,10 @@ def _maybe_send_alert(user: User, scan, report: dict) -> None:
     """Email the user when a scan finds HIGH-risk findings (if they opted in)."""
     if not user.alert_on_high or report["summary"]["high"] == 0:
         return
+    # Anyone can register someone else's address, and an imported report's text
+    # goes into this email: without this check the API would send strangers spam.
+    if not user.email_verified:
+        return
     from flask import current_app
     s = report["summary"]
     dashboard = current_app.config["DASHBOARD_URL"]
@@ -103,6 +108,17 @@ def _maybe_send_alert(user: User, scan, report: dict) -> None:
     )
 
 
+def _count(value) -> int:
+    """A non-negative integer that fits the database's INTEGER column."""
+    return max(0, min(2**31 - 1, int(value or 0)))
+
+
+def _csv_cell(value) -> str:
+    """Text that a spreadsheet will not run as a formula (file names are untrusted)."""
+    text = str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
 def _sanitize_report(report: dict) -> dict:
     """Validate + clamp a CLI-supplied report to safe shapes/sizes before storing."""
     if not isinstance(report, dict):
@@ -117,25 +133,44 @@ def _sanitize_report(report: dict) -> dict:
             continue
         findings.append({
             "file_path": str(f.get("file_path", ""))[:1024],
-            "line_number": int(f.get("line_number", 0) or 0),
+            "line_number": _count(f.get("line_number")),
             "algorithm": str(f.get("algorithm", ""))[:64],
             "risk_level": str(f.get("risk_level", "LOW"))[:10],
-            "recommendation": str(f.get("recommendation", "")),
+            "recommendation": str(f.get("recommendation", ""))[:4000],
             "nist_reference": str(f.get("nist_reference", ""))[:255],
             "complexity": str(f.get("complexity", ""))[:10],
             "family": str(f.get("family", ""))[:32],
-            "why": str(f.get("why", "")),
+            "why": str(f.get("why", ""))[:4000],
         })
     return {
         "target": str(report.get("target", "CLI scan"))[:1024],
         "risk_score": max(0, min(100, int(report.get("risk_score", 0) or 0))),
         "risk_band": str(report.get("risk_band", "Low"))[:20],
         "summary": {
-            "high": int(summary.get("high", 0) or 0),
-            "medium": int(summary.get("medium", 0) or 0),
-            "low": int(summary.get("low", 0) or 0),
+            "high": _count(summary.get("high")),
+            "medium": _count(summary.get("medium")),
+            "low": _count(summary.get("low")),
         },
         "findings": findings,
+        **({"coverage": cov} if (cov := _sanitize_coverage(report.get("coverage"))) else {}),
+    }
+
+
+def _sanitize_coverage(c) -> dict | None:
+    """Keep a CLI report's coverage section in its known shape, with sizes capped."""
+    if not isinstance(c, dict):
+        return None
+    counts = lambda d: {str(k)[:40]: int(v) for k, v in list(d.items())[:50]
+                        if isinstance(v, int)} if isinstance(d, dict) else {}
+    lst = c.get("not_inspected")
+    return {
+        "files_scanned": int(c.get("files_scanned", 0) or 0),
+        "languages": counts(c.get("languages")),
+        "skipped": counts(c.get("skipped")),
+        "passes": {str(k)[:40]: bool(v) for k, v in list((c.get("passes") or {}).items())[:20]}
+                  if isinstance(c.get("passes"), dict) else {},
+        "not_inspected": [str(i)[:300] for i in lst[:20]] if isinstance(lst, list) else [],
+        "note": str(c.get("note", ""))[:500],
     }
 
 
@@ -152,7 +187,7 @@ def import_scan():
     data = request.get_json(silent=True) or {}
     try:
         report = _sanitize_report(data.get("report", data))
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         return jsonify({"error": "Invalid scan report payload."}), 400
     scan = persist_scan(user.id, report)
     _maybe_send_alert(user, scan, report)
@@ -254,7 +289,7 @@ def _render_export(report: dict, fmt: str, filename_base: str):
     """
     report = dict(report)
     report.setdefault("tool", "quantumsafe")
-    report.setdefault("version", "0.1.0")
+    report.setdefault("version", __version__)
     report.setdefault("target", "scan")
     report.setdefault("generated_at", "")
     report.setdefault("risk_message", "")
@@ -275,10 +310,10 @@ def _render_export(report: dict, fmt: str, filename_base: str):
         writer.writerow(["file_path", "line_number", "algorithm", "risk_level",
                          "recommendation", "nist_reference", "complexity"])
         for f in findings:
-            writer.writerow([f.get("file_path", ""), f.get("line_number", 0),
-                             f.get("algorithm", ""), f.get("risk_level", ""),
-                             f.get("recommendation", ""), f.get("nist_reference", ""),
-                             f.get("complexity", "")])
+            writer.writerow([_csv_cell(f.get("file_path", "")), f.get("line_number", 0),
+                             *(_csv_cell(f.get(k, "")) for k in (
+                                 "algorithm", "risk_level", "recommendation",
+                                 "nist_reference", "complexity"))])
         return Response(
             buf.getvalue(), mimetype="text/csv",
             headers={"Content-Disposition": f"attachment; filename={filename_base}.csv"},
@@ -313,12 +348,14 @@ def export_scan(scan_id: int):
         return jsonify(scan.to_dict(include_findings=True))
 
     report = {
-        "tool": "quantumsafe", "version": "0.1.0", "target": scan.repo_url,
+        "tool": "quantumsafe", "version": __version__, "target": scan.repo_url,
         "generated_at": scan.created_at.isoformat() if scan.created_at else "",
         "risk_score": scan.risk_score, "risk_band": scan.risk_band,
         "risk_message": "", "summary": scan.to_dict()["summary"],
         "findings": [f.to_dict() for f in scan.findings],
     }
+    saved = scan.to_dict(include_findings=True)
+    report.update({k: saved[k] for k in ("cnsa2", "coverage") if k in saved})
     resp = _render_export(report, fmt, f"scan_{scan_id}")
     if resp is None:
         return jsonify({"error": "format must be json, csv, html, sarif, cbom, or svg."}), 400
@@ -333,7 +370,7 @@ def export_from_report():
     fmt = str(data.get("format", "json")).lower()
     try:
         report = _sanitize_report(data.get("report", data))
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         return jsonify({"error": "Invalid scan report payload."}), 400
     resp = _render_export(report, fmt, "quantumsafe_scan")
     if resp is None:
@@ -442,7 +479,7 @@ def migration_plan_from_report():
     data = request.get_json(silent=True) or {}
     try:
         report = _sanitize_report(data.get("report", data))
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         return jsonify({"error": "Invalid scan report payload."}), 400
     return jsonify({
         "risk_score": report["risk_score"],
@@ -472,7 +509,10 @@ def demo_scan():
         return jsonify({"error": "Snippet too large for the demo (50 KB max). "
                                  "Use the CLI or sign up to scan whole repos."}), 413
 
-    fname = os.path.basename(data.get("filename") or "snippet.py")  # no traversal
+    fname = data.get("filename")
+    if not isinstance(fname, str) or len(fname) > 200 or not fname.isprintable():
+        fname = "snippet.py"
+    fname = os.path.basename(fname)  # no traversal
     if os.path.splitext(fname)[1].lower() not in EXT_TO_LANG:
         fname = "snippet.py"
     with tempfile.TemporaryDirectory() as tmp:

@@ -168,6 +168,16 @@ def remediate(family: str, language: str = "", snippet: str = "") -> Fix:
             guidance="ML-DSA (FIPS 204) is not broken by Shor's algorithm, so "
                      "the signature cannot be forged by a quantum attacker.",
         )
+    if family == "wallet":
+        return Fix(
+            action="Keep public keys off-chain: a fresh address for every receive, "
+                   "change to a new address, never reuse one that has spent.",
+            drop_in=False,
+            guidance="The signature scheme is set by the Bitcoin / Ethereum protocol, "
+                     "so wallet code cannot swap in ML-DSA by itself. Track BIP-360 "
+                     "(post-quantum Bitcoin outputs, draft) and move funds once a "
+                     "post-quantum output type is active.",
+        )
     if family in _ASYM:
         target, role = _ASYM[family]
         return Fix(
@@ -186,3 +196,52 @@ def remediate(family: str, language: str = "", snippet: str = "") -> Fix:
         drop_in=False,
         guidance="No specific remediation template for this family.",
     )
+
+
+# --------------------------------------------------------------------------- #
+# Live endpoints: server configuration, not code
+# --------------------------------------------------------------------------- #
+ENDPOINT_FIXES = {
+    "tls_kex": Fix(
+        action="Offer the X25519MLKEM768 hybrid key exchange on this server.",
+        drop_in=True,
+        before="ssl_ecdh_curve X25519:prime256v1;",
+        after="ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;",
+        guidance="nginx line shown; it needs OpenSSL 3.5+, which offers the "
+                 "hybrid by default. Apache: SSLOpenSSLConfCmd Curves "
+                 "X25519MLKEM768:X25519. Caddy 2.10+, Go 1.24+ and Cloudflare "
+                 "offer it by default, so upgrading is enough. Older clients "
+                 "fall back to X25519, so nothing breaks. Re-run the scan to confirm.",
+    ),
+    "ssh_kex": Fix(
+        action="Offer a post-quantum hybrid key exchange in sshd.",
+        drop_in=True,
+        before="KexAlgorithms curve25519-sha256,diffie-hellman-group14-sha256",
+        after="KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256",
+        guidance="In /etc/ssh/sshd_config. OpenSSH 9.9+ supports "
+                 "mlkem768x25519-sha256 (the default from 10.0); 9.0+ supports "
+                 "and defaults to sntrup761x25519. If KexAlgorithms is not set, "
+                 "upgrading OpenSSH is enough. Keep a session open while you "
+                 "restart sshd, then re-run --ssh. Clients need OpenSSH 9.0+ too.",
+    ),
+    "ssh_legacy": Fix(
+        action="Stop offering the legacy algorithms listed: they are weak against ordinary computers today.",
+        drop_in=True,
+        before="HostKeyAlgorithms +ssh-rsa,ssh-dss",
+        after="# delete lines that add legacy algorithms back; OpenSSH's defaults exclude them",
+        guidance="OpenSSH turned these off by default (ssh-dss in 7.0, removed in "
+                 "10.0; ssh-rsa SHA-1 signatures and group1/group14-sha1 key "
+                 "exchange in 8.8), so an explicit HostKeyAlgorithms, "
+                 "KexAlgorithms or Ciphers line usually brings them back. Delete "
+                 "any DSA host key (ssh_host_dsa_key). Other SSH servers have an "
+                 "equivalent setting. Re-run --ssh to confirm.",
+    ),
+    "ssh_hostkey": Fix(
+        action="Nothing to change yet: no post-quantum SSH host key is standardised.",
+        drop_in=False,
+        guidance="Forging a host key needs a quantum computer at the moment of "
+                 "connection, so it is not retroactive: the key exchange matters "
+                 "more. Prefer ssh-ed25519 and "
+                 "watch OpenSSH release notes for ML-DSA host keys.",
+    ),
+}

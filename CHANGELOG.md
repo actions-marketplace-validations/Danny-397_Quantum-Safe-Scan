@@ -5,6 +5,210 @@ All notable changes to QuantumSafe are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+- **Each CBOM location listed once.** A library that provides several
+  algorithms (`cryptography` provides RSA, ECC, DSA and DH) repeated its
+  manifest or lockfile line once per algorithm in `evidence.occurrences`.
+
+## [0.4.9] — 2026-12-21
+
+### Fixed
+- **Exact npm versions in the CBOM.** A `package.json` range such as `^2.2.0`
+  was recorded as version 2.2.0 even when the lockfile installs 2.2.3. A
+  version now comes from `package.json` only when it is exact; when a lockfile
+  lists the package, its installed version is used and the package stays
+  `direct`. A range with no lockfile gives a purl without a version instead of
+  a guess.
+- **Local links are not dependencies.** A package that links itself
+  (`"bitcoinjs-lib": "."` in its own `package.json`) or a local folder (`file:`, `link:`, `workspace:`) produced
+  purls like `pkg:npm/bitcoinjs-lib@.`. Those specs, and `package-lock.json`
+  link entries, are now skipped.
+- **Clear error for a private or missing repo.** `--repo` on a URL GitHub
+  will not serve now says the repository was not found, instead of printing
+  git's login prompt error.
+
+## [0.4.8] — 2026-12-10
+
+### Fixed
+- **No more wallet false positives on database code.** `Account.create(...)`
+  and `account.sign_in(...)`, which is how Rails, Sequelize and Django save a
+  user account, were reported as HIGH-risk secp256k1 wallet keys. The rule now
+  matches only eth_account's own names (`Account.from_key`,
+  `Account.sign_transaction` / `sign_message` / `sign_typed_data`); files that
+  use eth_account are still caught by their import.
+- **Malformed reports get a 400, not a 500.** A report with a text `summary` or
+  an `Infinity` risk score crashed `/export`, `/migration` and `/scan/import`.
+
+## [0.4.7] — 2026-12-08
+
+### Changed
+- **`--urls` checks 8 hosts at once** instead of one at a time, still one
+  connection per host, so a 200-host file takes minutes rather than half an
+  hour. The report keeps the file's order.
+- **README opens with "Start here"**: the four things QuantumSafe checks (code,
+  websites, SSH servers, wallets), one command or link each.
+
+## [0.4.6] — 2026-12-08
+
+### Fixed
+- **A slow server can no longer stall a live scan.** The TLS key-exchange probe
+  and the SSH check timed out only when a server went silent; one dripping a
+  byte at a time could hold the scan (or a backend worker on the website) for
+  hours. Both now give up after the timeout for the whole exchange. The full
+  TLS handshake was already bounded by Python's ssl module; a test now guards it.
+
+### Added
+- **`--ssh` flags algorithms that are weak today**, not only against a quantum
+  computer: DSA host keys, SHA-1 RSA signatures, SHA-1 and 1024-bit DH key
+  exchange, 3DES, Blowfish, CAST-128 and RC4. One MEDIUM finding lists what the
+  server offers, with the sshd fix.
+
+## [0.4.5] — 2026-12-08
+
+### Added
+- **Server fixes for live checks.** A classical TLS key exchange now comes with
+  the config line that enables X25519MLKEM768 (nginx, Apache; Caddy, Go and
+  Cloudflare need only an upgrade), and a classical SSH key exchange with the
+  `KexAlgorithms` line for sshd. Shown in the terminal, plain text, HTML and
+  SARIF, and on the website's scan-a-website result.
+- **"What this checked" on every live result.** Website, SSH and Crypto-page
+  results now say what was and was not looked at, so a clean result is not
+  read as "quantum-safe" for everything behind it.
+- **Crypto page: address-reuse warning.** A checked address or wallet that was
+  paid more than once gets a warning: one spend exposes the key for every
+  payment to that address. Uses the counts the explorer already returns.
+- **Crypto page: "Today's threats" checklist.** Hardware wallet, offline seed
+  phrase, check the address on the device screen, ignore fake support and
+  airdrops, send a test amount first.
+
+## [0.4.4] — 2026-12-08
+
+### Added
+- **`--urls` accepts SSH hosts**: `ssh://host[:port]` lines get the `--ssh`
+  check, so one file and one report cover websites and SSH servers together.
+- **GitHub Action `ssh` input**: checks a live SSH server instead of scanning
+  `path`; with `fail-on-high` the job fails while the server offers only
+  classical key exchange or host keys. Works with quantumsafe-scan 0.4.3+.
+
+## [0.4.3] — 2026-12-06
+
+### Added
+- **`--ssh HOST`**: check a live SSH server's quantum readiness. Reads the
+  algorithm lists the server announces before login (one connection, like
+  `ssh-keyscan`; no login, no keys sent). Classical-only key exchange is HIGH;
+  an offered ML-KEM or sntrup761 hybrid is LOW. Each classical host-key family
+  is HIGH (impersonation, not retroactive). Public addresses only, ports 22 and
+  2222. SARIF locations use `ssh://`.
+
+## [0.4.2] — 2026-12-06
+
+### Added
+- **`--urls FILE`**: check many HTTPS hosts in one run (one per line, `#` comments,
+  up to 200, one handshake each). One combined report (terminal, JSON, HTML)
+  gains a per-host table: key exchange, post-quantum or classical-only, protocol.
+  A host that fails is listed with its error, and the run carries on.
+- **Dashboard: coverage and CNSA 2.0** on saved scans. Website scans and CLI
+  uploads keep their coverage section (new `scans.coverage_json` column, added
+  automatically on startup). Every saved scan, old ones included, gets a CNSA 2.0
+  count worked out from its findings. Both appear as cards on the scan page and in
+  HTML exports.
+
+## [0.4.1] — 2026-12-06
+
+### Added
+- **`--fail-on-cnsa2`** (CLI) and **`fail-on-cnsa2`** (GitHub Action): exit non-zero
+  when any finding uses an algorithm outside NSA's CNSA 2.0 suite, a CI gate for
+  the 1 January 2027 procurement rule. Post-quantum findings that only need their
+  parameter set checked don't fail it.
+- **Testnet mode** (Crypto page): tpub / upub / vpub keys and `tb1…` / `m…` / `n…` /
+  `2…` addresses switch the checker and Move to safety to testnet4 (coin type 1'),
+  so the flow can be practised with coins of no value.
+- **Animated QR** for the move transaction (BC-UR `crypto-psbt`), for air-gapped
+  wallets such as Keystone, Passport and SeedSigner. Bundled separately
+  (`vendor/ur.js`) and loaded only when asked for.
+- **Move to safety** (Crypto page): after a wallet check, build an *unsigned*
+  transaction (PSBT) that moves every confirmed coin on the wallet's exposed
+  addresses to its next unused receive address (or an address you give). It
+  carries the derivation paths and previous transactions that Sparrow, Electrum
+  and hardware wallets need to sign. It checks the explorer's data against the
+  previous transactions, refuses Taproot and exposed destinations, and refuses
+  fees over 10%. It never touches a private key. Tests sign the PSBT for all four
+  address types the way a wallet does; a separate cross-check with bitcoinjs-lib
+  also passed.
+- **Destination check:** a single-address check now says whether it is a safe
+  place to move coins to.
+
+## [0.4.0] — 2026-12-06
+
+### Added
+- **CNSA 2.0 line** in every scan report (JSON `cnsa2`, terminal, HTML): how many
+  findings use algorithms outside NSA's CNSA 2.0 suite, which ones, and that new US
+  national security system purchases must use it from 1 January 2027.
+- **Crypto page:** a "Who is moving" table (Bitcoin, Ethereum, NSA, NIST, Coinbase,
+  sourced, dated 6 December 2026), a "What to do now" checklist for holders and
+  for exchanges, custodians and treasuries, and a **Check many** box that checks
+  up to 50 addresses or xpubs and totals the exposed share per coin.
+- **Coverage section** in path and repo scan reports (JSON, terminal, HTML):
+  files scanned per language, files skipped and why, which optional passes ran,
+  what static scanning cannot see, and a note that no findings does not mean
+  quantum-safe.
+- **Crypto section** (`crypto.html`): check whether a Bitcoin or Ethereum address
+  has already revealed its public key (runs in the browser against mempool.space
+  and PublicNode; no backend), how much bitcoin is exposed by address type
+  (Bitview data via Bitcoin Years, cited), and where BIP-360 stands.
+- **Whole-wallet check:** paste an xpub / ypub / zpub (legacy or Taproot for xpub)
+  and the Crypto page derives the wallet's receive and change addresses in the
+  browser (bundled @scure/bip32 + @scure/btc-signer, checked against the BIP84 and
+  BIP86 test vectors), looks each up one at a time, and totals the balance behind
+  exposed keys. The xpub never leaves the browser.
+- **Break timeline:** each result shows the expert-estimated chance of a
+  cryptographically relevant quantum computer by 2030 / 2035 / 2040 / 2045
+  (Quantum Threat Timeline Report 2025: 28–49% by 2035, 51–70% by 2040) and
+  Google Quantum AI's 2026 secp256k1 resource estimate, including the risk to
+  hidden keys while a spend waits to confirm.
+- **Wallet code detection:** new `wallet` family flags secp256k1 key handling
+  through coincurve, eth_account, bitcoinlib, python-bitcoinlib, bitcoinjs ECPair,
+  ethers / web3 accounts, noble and btcec, plus those libraries in dependency
+  files. Its fix explains that the protocol fixes the signature scheme, so the
+  wallet-side protection is not reusing addresses.
+
+## [0.3.3] — 2026-11-21
+
+### Changed
+- **A HIGH finding is never "Low".** The score adds 15 per HIGH finding and 0–30
+  was the Low band ("Good quantum hygiene"), so one or two Shor-breakable
+  primitives, such as RSA key generation, were reported as good hygiene. Any HIGH
+  finding now makes the band at least Medium (`risk_band(score, high)`). Scores are
+  unchanged.
+
+### Added
+- **Precision re-measured for 0.3.2** (`precision_sample.py --current`): a fresh
+  random sample of 100 findings (seed 2028) from the same pinned packages, labeled
+  by hand: 95% (95% CI 89–98%), against 93% for 0.3.1. Three true positives are the
+  classical half of a post-quantum hybrid; counted as false positives, 92%.
+
+## [0.3.2] — 2026-11-15
+
+### Added
+- **Recall on real code** (`benchmark/recall_sample.py`): random files from the 37
+  pinned PyPI packages, every quantum-vulnerable usage labeled by hand before the
+  scanner runs. 0.3.1 found 68% (95% CI 49–82%) of the first sample's usages; a
+  held-out sample drawn and labeled after the fixes below finds 88% (71–96%).
+
+### Fixed
+- **Key classes and Curve25519 / Curve448 are detected.** `RSAKey`, `ECDSAKey`,
+  `Ed25519Key`, `RSAPrivateKey`, `X25519PrivateKey`, `import_x25519_private_key`
+  and other names that embed the algorithm were invisible to the word-bounded
+  rules, and X25519 / Ed25519 / X448 / Ed448 had no rule at all.
+- **Algorithm wire names in string literals are detected.** A literal whose whole
+  content is an identifier such as `"ssh-rsa"`, `"rsa-sha2-256"`, `"RS256"`,
+  `"P-256"` or `"diffie-hellman-group14-sha1"` counts as selecting the algorithm;
+  prose that mentions one still does not.
+- **Post-quantum hybrids are not flagged.** ECC on a line naming ML-KEM or Kyber
+  (`MLKEM768_X25519`, `X25519MLKEM768`) is the migration target, not exposure.
+- **Fewer false positives:** algorithm names in `disabled_algorithms` lists and in
+  Python test function / class names are no longer reported.
+
 ## [0.3.1] — 2026-10-28
 
 ### Fixed
@@ -209,7 +413,19 @@ All notable changes to QuantumSafe are documented here. This project follows
   security disclosure policy (SECURITY.md + security.txt).
 - **Quality:** 45-test pytest suite, GitHub Actions CI, demo seed script.
 
-[Unreleased]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.9...HEAD
+[0.4.9]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.8...v0.4.9
+[0.4.8]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.7...v0.4.8
+[0.4.7]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.6...v0.4.7
+[0.4.6]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.5...v0.4.6
+[0.4.5]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.3.3...v0.4.0
+[0.3.3]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Danny-397/Quantum-Safe-Scan/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Danny-397/Quantum-Safe-Scan/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Danny-397/Quantum-Safe-Scan/releases/tag/v0.2.0

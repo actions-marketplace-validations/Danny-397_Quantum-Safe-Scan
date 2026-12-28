@@ -66,9 +66,9 @@ def cmd_auth(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    chosen = [n for n in ("path", "repo", "url") if getattr(args, n, None)]
+    chosen = [n for n in ("path", "repo", "url", "urls", "ssh") if getattr(args, n, None)]
     if len(chosen) != 1:
-        print("Error: provide exactly one of --path, --repo or --url.",
+        print("Error: provide exactly one of --path, --repo, --url, --urls or --ssh.",
               file=sys.stderr)
         return 2
     # Z on its own says nothing: the inequality needs X. Fail rather than
@@ -87,8 +87,25 @@ def cmd_scan(args: argparse.Namespace) -> int:
     scan_deps = not args.no_deps
     reachability = not args.no_rank
     endpoint = None
+    coverage = None
+    hosts = None
+    ssh = None
     try:
-        if args.url:
+        if args.ssh:
+            from .sshscan import scan_ssh
+            target = f"ssh://{args.ssh}"
+            findings, ssh = scan_ssh(args.ssh)
+        elif args.urls:
+            from concurrent.futures import ThreadPoolExecutor
+            targets = _read_hosts(args.urls)
+            target = f"{len(targets)} hosts from {os.path.basename(args.urls)}"
+            findings, hosts = [], []
+            # Different hosts in parallel, still one connection per host; map keeps file order.
+            with ThreadPoolExecutor(max_workers=_HOST_WORKERS) as pool:
+                for found, row in pool.map(_check_host, targets):
+                    findings += found
+                    hosts.append(row)
+        elif args.url:
             from .tlsscan import scan_url
             target = args.url
             findings, endpoint = scan_url(args.url)
@@ -99,12 +116,16 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 endpoint["third_party"] = origin_summary
         elif args.repo:
             target = args.repo
+            coverage = {}
             findings = scan_repo(args.repo, exclude=exclude, taint=args.taint,
-                                 scan_deps=scan_deps, reachability=reachability)
+                                 scan_deps=scan_deps, reachability=reachability,
+                                 coverage=coverage)
         else:
             target = os.path.abspath(args.path)
+            coverage = {}
             findings = scan_path(args.path, exclude=exclude, taint=args.taint,
-                                 scan_deps=scan_deps, reachability=reachability)
+                                 scan_deps=scan_deps, reachability=reachability,
+                                 coverage=coverage)
     except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -114,7 +135,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
         endpoint=endpoint,
         secrecy_years=getattr(args, "secrecy_years", None),
         crqc_years=getattr(args, "crqc_years", None),
+        coverage=coverage,
     )
+    if hosts is not None:
+        report["hosts"] = hosts
+    if ssh is not None:
+        report["ssh"] = ssh
+        report["scope"] = reporter.SSH_SCOPE
+    if hosts is not None:  # a hosts file can mix HTTPS and SSH
+        protos = {h["protocol"] == "SSH" for h in hosts if not h.get("error")}
+        parts = ([reporter.TLS_SCOPE] if False in protos else []) + ([reporter.SSH_SCOPE] if True in protos else [])
+        if parts:
+            report["scope"] = " ".join(parts)
 
     if args.output:
         name = args.output.lower()
@@ -167,7 +199,42 @@ def cmd_scan(args: argparse.Namespace) -> int:
             return 2
         if regressed:
             return 1
+    if args.fail_on_cnsa2 and report["cnsa2"]["not_allowed"] > 0:
+        return 1
     return 1 if report["summary"]["high"] > 0 and args.fail_on_high else 0
+
+
+_MAX_HOSTS = 200
+_HOST_WORKERS = 8
+
+
+def _check_host(h: str) -> tuple[list, dict]:
+    """One --urls line: ``(findings, table row)``; a failure is a row, not an exception."""
+    from . import sshscan, tlsscan
+    try:
+        if h.lower().startswith("ssh://"):
+            found, ep = sshscan.scan_ssh(h)
+            pq = [k for k in ep["kex"] if sshscan.is_pq(k)]
+            return found, {"host": h, "key_exchange": (pq or ep["kex"] or ["none"])[0],
+                           "post_quantum": bool(pq), "protocol": "SSH"}
+        found, ep = tlsscan.scan_url(h)
+        return found, {"host": h, "key_exchange": ep["key_exchange"],
+                       "post_quantum": bool(ep["key_exchange_post_quantum"]),
+                       "protocol": ep.get("protocol")}
+    except (ValueError, RuntimeError, OSError) as exc:
+        return [], {"host": h, "error": str(exc)}
+
+
+def _read_hosts(path: str) -> list[str]:
+    """Hosts from a file, one per line; blank lines and # comments skipped, duplicates dropped."""
+    with open(path, encoding="utf-8") as fh:
+        hosts = [ln.split("#", 1)[0].strip() for ln in fh]
+    hosts = list(dict.fromkeys(h for h in hosts if h))
+    if not hosts:
+        raise ValueError(f"{path} lists no hosts.")
+    if len(hosts) > _MAX_HOSTS:
+        raise ValueError(f"{path} lists {len(hosts)} hosts; the limit is {_MAX_HOSTS} per run.")
+    return hosts
 
 
 def _maybe_sync(report: dict, no_sync: bool) -> None:
@@ -239,6 +306,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "protocol version and cipher. One handshake, which "
                              "is what any browser does; no port or vulnerability "
                              "scanning.")
+    p_scan.add_argument("--urls", metavar="FILE",
+                        help="File of hosts, one per line (# comments allowed). "
+                             "HTTPS hosts get the --url check; ssh://host[:port] lines "
+                             "get the --ssh check. Checks up to 8 hosts at once and writes "
+                             "one combined report with a per-host key-exchange table. "
+                             "Up to 200 hosts.")
+    p_scan.add_argument("--ssh", metavar="HOST",
+                        help="Live SSH server to check (host or host:port; ports 22, 2222). "
+                             "Reads the algorithm lists the server announces before login, "
+                             "like ssh-keyscan, and reports whether it offers a "
+                             "post-quantum key exchange. No login, no keys sent.")
     p_scan.add_argument("--output",
                         help="Write report to this file: .json, .cbom.json (CycloneDX CBOM), "
                              ".html, .sarif, or .svg (risk badge).")
@@ -260,6 +338,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "exploitable findings sort above dead or example code.")
     p_scan.add_argument("--fail-on-high", action="store_true",
                         help="Exit with code 1 if any HIGH-risk finding is present (for CI).")
+    p_scan.add_argument("--fail-on-cnsa2", action="store_true",
+                        help="Exit with code 1 if any finding uses an algorithm outside "
+                             "NSA's CNSA 2.0 suite (for CI). Post-quantum findings that "
+                             "only need their parameter set checked do not fail it.")
     p_scan.add_argument("--baseline", metavar="REPORT.json",
                         help="Compare this scan against a previously saved JSON "
                              "report and print what was fixed, what is new and "

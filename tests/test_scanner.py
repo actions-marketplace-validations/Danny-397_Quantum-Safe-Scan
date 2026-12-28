@@ -246,6 +246,51 @@ def test_npm_package_lock_is_transitive(tmp_path):
     assert "node-forge" in deps and "left-pad" not in deps
 
 
+def _npm_deps(tmp_path):
+    return {f.component: f for f in scan_path(str(tmp_path), scan_deps=True)
+            if f.origin == "dependency"}
+
+
+def test_npm_local_links_are_not_dependencies(tmp_path):
+    # A package that links itself (bitcoinjs-lib's own package.json does) or a
+    # local folder is not a registry dependency; "." must never become a version.
+    _write(tmp_path, "package.json",
+           '{"name": "bitcoinjs-lib", "devDependencies": {\n"bitcoinjs-lib": ".",\n'
+           '"node-forge": "file:../forge",\n"elliptic": "6.6.1"\n}}')
+    _write(tmp_path, "package-lock.json",
+           '{"packages": {"": {"name": "bitcoinjs-lib", "version": "7.0.5"},'
+           ' "node_modules/bitcoinjs-lib": {"resolved": "", "link": true},'
+           ' "node_modules/elliptic": {"version": "6.6.1"}}}')
+    deps = _npm_deps(tmp_path)
+    assert set(deps) == {"elliptic"}
+    assert deps["elliptic"].purl == "pkg:npm/elliptic@6.6.1"
+
+
+def test_npm_range_takes_the_lockfile_version(tmp_path):
+    # "^2.2.0" names no single version: the lockfile's exact 2.2.3 is what is
+    # installed, and the package stays direct because the manifest lists it.
+    _write(tmp_path, "package.json", '{"devDependencies": {"tiny-secp256k1": "^2.2.0"}}')
+    _write(tmp_path, "package-lock.json",
+           '{"packages": {"node_modules/tiny-secp256k1": {"version": "2.2.3"}}}')
+    dep = _npm_deps(tmp_path)["tiny-secp256k1"]
+    assert dep.scope == "direct"
+    assert dep.file_path == "package.json"
+    assert dep.version == "2.2.3"
+    assert dep.purl == "pkg:npm/tiny-secp256k1@2.2.3"
+
+
+def test_npm_versions_without_a_lockfile(tmp_path):
+    # Exact pins keep their version; a range alone records none rather than a
+    # guess, so the purl carries no version.
+    _write(tmp_path, "package.json",
+           '{"dependencies": {\n"node-forge": "=1.3.1",\n"elliptic": "^6.5.0",\n'
+           '"jsonwebtoken": "latest"\n}}')
+    deps = _npm_deps(tmp_path)
+    assert deps["node-forge"].purl == "pkg:npm/node-forge@1.3.1"
+    assert deps["elliptic"].version == "" and deps["elliptic"].purl == "pkg:npm/elliptic"
+    assert deps["jsonwebtoken"].purl == "pkg:npm/jsonwebtoken"
+
+
 def test_findings_carry_confidence(tmp_path):
     _write(tmp_path, "c.py", "from x import rsa\nk = rsa.generate_private_key()\n")
     findings = scan_path(str(tmp_path))
@@ -309,3 +354,175 @@ def test_tls_old_selections_are_still_found(tmp_path, line, label):
     _write(tmp_path, "tls.py", "import ssl\n" + line)
     algos = {f.algorithm for f in scan_path(str(tmp_path)) if f.family == "tls_old"}
     assert label in algos
+
+
+# ---- Recall fixes from the real-code recall sample (benchmark/RESULTS-recall*.md) ----
+
+def _families_by_line(tmp_path, name, content):
+    _write(tmp_path, name, content)
+    out = {}
+    for f in scan_path(str(tmp_path)):
+        out.setdefault(f.line_number, set()).add(f.family)
+    return out
+
+
+@pytest.mark.parametrize("line, family", [
+    ("from paramiko.rsakey import RSAKey", "rsa"),
+    ("k = RSAKey.from_private_key_file(path)", "rsa"),
+    ("def load(k: RSAPrivateKey): ...", "rsa"),
+    ("from paramiko.ecdsakey import ECDSAKey", "ecc"),
+    ("k = Ed25519Key.from_private_key_file(path)", "ecc"),
+    ("from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey", "ecc"),
+    ("k = DH.import_x25519_private_key(data)", "ecc"),
+    ("k = DSSKey(filename=path)", "dsa"),
+])
+def test_key_classes_and_curve25519_are_found(tmp_path, line, family):
+    assert family in _families_by_line(tmp_path, "k.py", line + "\n").get(1, set())
+
+
+@pytest.mark.parametrize("line, family", [
+    ('if keytype == "ssh-rsa":', "rsa"),
+    ('opts.key_types = ("rsa-sha2-512",)', "rsa"),
+    ('jwk = {"kty": "RSA", "n": n}', "rsa"),
+    ('token = jwt.encode(payload, key, algorithm="ES256")', "ecc"),
+    ('key = ECC.generate(curve="P-256")', "ecc"),
+    ('kex = "diffie-hellman-group14-sha1"', "dh"),
+    ('opts.digests = ("hmac-md5-96",)', "md5"),
+])
+def test_identifier_literals_are_found(tmp_path, line, family):
+    assert family in _families_by_line(tmp_path, "s.py", line + "\n").get(1, set())
+
+
+@pytest.mark.parametrize("line", [
+    'log.info("falling back to RSA for this host")',   # prose: not a bare identifier
+    'raise ValueError("ECDSA keys are not supported")',
+    'name = "rsa.key"',                                # a filename, not the algorithm
+])
+def test_prose_strings_stay_out(tmp_path, line):
+    assert not _families_by_line(tmp_path, "p.py", line + "\n")
+
+
+def test_identifier_literals_in_other_languages(tmp_path):
+    lines = _families_by_line(tmp_path, "a.js",
+                              'const alg = "RS256";\n// const old = "ssh-rsa";\n')
+    assert "rsa" in lines.get(1, set())
+    assert 2 not in lines
+
+
+@pytest.mark.parametrize("line", [
+    "suite = HPKE(KEM.MLKEM768_X25519)",
+    "sk = MLKEM768X25519PrivateKey(mlkem_sk, x25519_sk)",
+    'group = "X25519MLKEM768"',
+])
+def test_pq_hybrids_are_not_flagged_as_ecc(tmp_path, line):
+    assert "ecc" not in _families_by_line(tmp_path, "h.py", line + "\n").get(1, set())
+
+
+def test_disabled_algorithm_lists_are_not_findings(tmp_path):
+    lines = _families_by_line(
+        tmp_path, "t.py",
+        'Transport(sock, disabled_algorithms={"keys": ["rsa-sha2-512"], "macs": ["hmac-md5"]})\n')
+    assert not lines
+
+
+def test_test_names_are_not_findings(tmp_path):
+    lines = _families_by_line(tmp_path, "test_x.py",
+                              "def test_sign_ed25519_key():\n    pass\n"
+                              "class TestMD5Digest:\n    pass\n")
+    assert not lines
+
+
+def test_coverage_counts_scanned_and_skipped(tmp_path):
+    from cli.reporter import build_report, to_html
+    from cli.scanner import scan_path
+    (tmp_path / "a.py").write_text("from cryptography.hazmat.primitives.asymmetric import rsa\n")
+    (tmp_path / "b.js").write_text("const x = 1;\n")
+    (tmp_path / "notes.txt").write_text("RSA\n")
+    (tmp_path / "skip.py").write_text("import hashlib\n")
+    cov = {}
+    findings = scan_path(str(tmp_path), exclude=["skip.py"], coverage=cov)
+    c = build_report(findings, "t", coverage=cov)["coverage"]
+    assert c["files_scanned"] == 2
+    assert c["languages"] == {"python": 1, "javascript": 1}
+    assert c["skipped"] == {"unsupported_type": 1, "excluded": 1}
+    assert any("Dependencies" in i for i in c["not_inspected"])  # deps off by default
+    assert "does not mean quantum-safe" in c["note"]
+    assert "Coverage" in to_html(build_report(findings, "t", coverage=cov))
+    assert "coverage" not in build_report(findings, "t")  # opt-in, API unchanged
+
+
+def test_cnsa2_section_counts_disallowed_algorithms(tmp_path):
+    from cli.reporter import build_report, to_html
+    from cli.scanner import scan_path
+    (tmp_path / "a.py").write_text("from cryptography.hazmat.primitives.asymmetric import rsa\n"
+                                   "import hashlib; hashlib.md5(b'')\n")
+    findings = scan_path(str(tmp_path))
+    n = build_report(findings, "t")["cnsa2"]
+    assert n["not_allowed"] == len(findings) > 0
+    assert any("RSA" in a for a in n["algorithms"]) and "MD5" in n["algorithms"]
+    assert n["check_parameters"] == 0
+    assert "ML-KEM-1024" in n["note"]
+    assert "CNSA 2.0:" in to_html(build_report(findings, "t"))
+    assert build_report([], "t")["cnsa2"]["not_allowed"] == 0
+
+
+def test_wallet_libraries_are_flagged(tmp_path):
+    from cli.scanner import scan_path
+    (tmp_path / "w.py").write_text("from coincurve import PrivateKey\nfrom eth_account import Account\nacct = Account.from_key(key)\n")
+    (tmp_path / "w.js").write_text("const { ECPairFactory } = require('ecpair');\nconst w = ethers.Wallet.createRandom();\n")
+    (tmp_path / "plain.py").write_text("wallet = {'balance': 0}\naccount = load()\n")
+    # Ordinary ORM code, not wallet keys (Rails, Sequelize).
+    (tmp_path / "orm.js").write_text("const user = await Account.create({ name: 'a' });\n")
+    (tmp_path / "orm.rb").write_text("@account = Account.create(params)\naccount.sign_in(user)\n")
+    found = {(f.file_path, f.line_number) for f in scan_path(str(tmp_path)) if f.family == "wallet"}
+    assert found == {("w.py", 1), ("w.py", 2), ("w.py", 3), ("w.js", 1), ("w.js", 2)}
+
+
+def test_wallet_dependencies_are_flagged(tmp_path):
+    from cli.scanner import scan_path
+    (tmp_path / "package.json").write_text('{"dependencies": {"bitcoinjs-lib": "^6.1.0", "left-pad": "1.0.0"}}')
+    deps = [f for f in scan_path(str(tmp_path), scan_deps=True) if f.origin == "dependency"]
+    assert [(f.component, f.family) for f in deps] == [("bitcoinjs-lib", "wallet")]
+
+
+def test_fail_on_cnsa2_sets_the_exit_code(tmp_path):
+    from cli.cli import main
+    bad = tmp_path / "bad"; bad.mkdir()
+    (bad / "a.py").write_text("import hashlib\nhashlib.sha256(b'')\n")  # LOW, but not CNSA 2.0
+    ok = tmp_path / "ok"; ok.mkdir()
+    (ok / "a.py").write_text("x = 1\n")
+    args = ["scan", "--no-sync", "--no-deps", "--fail-on-cnsa2", "--path"]
+    assert main(args + [str(bad)]) == 1
+    assert main(args + [str(ok)]) == 0
+    assert main(["scan", "--no-sync", "--no-deps", "--path", str(bad)]) == 0
+
+
+def test_urls_file_scans_each_host_into_one_report(tmp_path, monkeypatch):
+    import json
+    from cli import tlsscan
+    from cli.cli import main
+    from cli.scanner import Finding
+
+    def fake(host):
+        if host == "down.example":
+            raise OSError("timed out")
+        pq = host == "pq.example"
+        f = Finding(file_path=f"{host} [key exchange]", line_number=0, algorithm="ECDH",
+                    risk_level="HIGH", why="classical", family="ecc")
+        return ([] if pq else [f]), {"key_exchange": "X25519MLKEM768" if pq else "X25519",
+                                     "key_exchange_post_quantum": pq, "protocol": "TLSv1.3"}
+    monkeypatch.setattr(tlsscan, "scan_url", fake)
+    hosts = tmp_path / "hosts.txt"
+    hosts.write_text("# ours\npq.example\nold.example  # legacy\n\ndown.example\nold.example\n")
+    out = tmp_path / "r.json"
+    assert main(["scan", "--no-sync", "--urls", str(hosts), "--output", str(out)]) == 0
+    r = json.loads(out.read_text())
+    assert [h["host"] for h in r["hosts"]] == ["pq.example", "old.example", "down.example"]
+    assert r["hosts"][0]["post_quantum"] and not r["hosts"][1]["post_quantum"]
+    assert "timed out" in r["hosts"][2]["error"]
+    assert r["summary"]["high"] == 1 and r["target"] == "3 hosts from hosts.txt"
+    assert main(["scan", "--no-sync", "--urls", str(hosts), "--fail-on-high"]) == 1
+    from cli.reporter import to_html
+    assert "1 post-quantum, 1 classical-only, 1 not checked" in to_html(r)
+    (tmp_path / "empty.txt").write_text("# nothing\n")
+    assert main(["scan", "--no-sync", "--urls", str(tmp_path / "empty.txt")]) == 1

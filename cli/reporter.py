@@ -21,12 +21,29 @@ _RISK_COLOR = {RISK_HIGH: "red", RISK_MEDIUM: "yellow", RISK_LOW: "green"}
 _BAND_COLOR = {"Low": "green", "Medium": "yellow", "High": "red", "Critical": "red"}
 
 
+from .remediation import ENDPOINT_FIXES
+
+_ENDPOINT_ACTIONS = {fx.action for fx in ENDPOINT_FIXES.values()}
+
+#: What a live check covers. A clean live result is easy to over-read as
+#: "quantum-safe", so every one says what was and was not looked at.
+TLS_SCOPE = ("Checked: the key exchange this server chose in one TLS handshake, its protocol "
+             "and cipher, and the certificate chain it sent. Not checked: other hosts, ports "
+             "and services, the server's code, what its clients support, and data already "
+             "stored. A LOW result means this connection resists a quantum attacker, not that "
+             "everything behind it does.")
+SSH_SCOPE = ("Checked: the key exchange and host-key algorithms this SSH server offers before "
+             "login. Not checked: user keys in authorized_keys, other servers and ports, and "
+             "your SSH clients, which must also offer the post-quantum exchange for it to be used.")
+
+
 def build_report(
     findings: list[Finding],
     target: str,
     endpoint: dict | None = None,
     secrecy_years: float | None = None,
     crqc_years: float | None = None,
+    coverage: dict | None = None,
 ) -> dict:
     """Assemble the canonical report structure from real findings.
 
@@ -36,8 +53,8 @@ def build_report(
     asked for, because it needs an input only the caller knows.
     """
     score = calculate_score(findings)
-    band = risk_band(score)
     counts = count_by_severity(findings)
+    band = risk_band(score, counts[RISK_HIGH])
     # Rank by risk, then by reachability (exploitable findings surface first when
     # reachability ranking was requested), then by location for stable output.
     ordered = sorted(
@@ -64,10 +81,91 @@ def build_report(
     }
     if endpoint:
         report["endpoint"] = endpoint
+        report["scope"] = TLS_SCOPE
+    report["cnsa2"] = cnsa2_section(findings)
+    if coverage is not None:
+        report["coverage"] = _coverage_section(coverage)
     if secrecy_years is not None:
         from .horizon import assess
         report["horizon"] = assess(findings, secrecy_years, crqc_years).to_dict()
     return report
+
+
+_NO_FINDINGS_NOTE = (
+    "No findings does not mean quantum-safe. Static scanning sees the code in "
+    "this target, not the services it talks to or crypto chosen at runtime."
+)
+
+
+def _coverage_section(cov: dict) -> dict:
+    """What the scan inspected, what it skipped, and what it cannot see.
+
+    A clean report is easy to misread as "certified quantum-safe"; this states
+    the limits beside the result, built from what the scan actually did.
+    """
+    passes = cov.get("passes", {})
+    not_inspected = [
+        "Compiled binaries, and files in languages the scanner does not support",
+        "Crypto chosen at runtime (config-selected algorithms, plugins, reflection)",
+        "Live services: the TLS, SSH and VPN settings actually negotiated "
+        "(run --url for a live TLS check)",
+        "Key management: cloud KMS, HSMs, TPMs and stored keys",
+    ]
+    if passes.get("dependencies"):
+        not_inspected.append("Indirect dependencies that no lockfile pins")
+    else:
+        not_inspected.append("Dependencies (dependency scanning was off)")
+    if not passes.get("taint"):
+        not_inspected.append("Crypto reached through wrapper functions "
+                             "(--taint, Python only, was off)")
+    languages = cov.get("languages", {})
+    return {
+        "files_scanned": sum(languages.values()),
+        "languages": dict(sorted(languages.items(), key=lambda kv: -kv[1])),
+        "skipped": cov.get("skipped", {}),
+        "passes": passes,
+        "not_inspected": not_inspected,
+        "note": _NO_FINDINGS_NOTE,
+    }
+
+
+# CNSA 2.0 allows only ML-KEM-1024, ML-DSA-87, LMS/XMSS, AES-256 and SHA-384/512.
+# Every family the scanner flags is outside that list; the PQC families pass only
+# at the largest parameter sets, which the scanner does not tell apart.
+_CNSA2_CHECK = frozenset({"pqc_hybrid", "pqc_signature"})
+CNSA2_NOTE = (
+    "NSA's CNSA 2.0 suite allows only ML-KEM-1024, ML-DSA-87, LMS/XMSS, AES-256 and "
+    "SHA-384/512. New US national security system purchases must use it from "
+    "1 January 2027 (NSA advisory, December 2026)."
+)
+
+
+def cnsa2_section(findings) -> dict:
+    """Which findings fall outside NSA's CNSA 2.0 algorithm suite.
+
+    Takes anything with ``.family`` and ``.algorithm``: scanner findings or the
+    dashboard's saved Finding rows.
+    """
+    out = [f for f in findings if f.family not in _CNSA2_CHECK]
+    check = [f for f in findings if f.family in _CNSA2_CHECK]
+    return {
+        "not_allowed": len(out),
+        "algorithms": sorted({f.algorithm for f in out}),
+        "check_parameters": len(check),
+        "note": CNSA2_NOTE,
+    }
+
+
+def _cnsa2_text(c: dict) -> str:
+    text = (f"CNSA 2.0: {c['not_allowed']} finding(s) use algorithms it does not allow"
+            + (f" ({', '.join(c['algorithms'])})" if c["algorithms"] else ""))
+    if c["check_parameters"]:
+        text += f"; {c['check_parameters']} post-quantum finding(s) pass only at ML-KEM-1024 / ML-DSA-87"
+    return text + "."
+
+
+def _skipped_text(skipped: dict) -> str:
+    return ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in skipped.items()) or "none"
 
 
 # --------------------------------------------------------------------------- #
@@ -104,9 +202,11 @@ def print_terminal(report: dict) -> None:
     )
 
     _print_endpoint(console, report.get("endpoint"))
+    _print_hosts(console, report.get("hosts"))
 
     if not report["findings"]:
         console.print("[green]No quantum-vulnerable cryptography detected.[/green]")
+        _print_coverage(console, report.get("coverage"))
         return
 
     table = Table(show_lines=False, header_style="bold")
@@ -126,7 +226,52 @@ def print_terminal(report: dict) -> None:
             f["recommendation"],
         )
     console.print(table)
+    if report.get("cnsa2"):
+        console.print(f"\n[bold]{_cnsa2_text(report['cnsa2'])}[/bold]\n[dim]{report['cnsa2']['note']}[/dim]")
     _print_horizon(console, report.get("horizon"))
+    _print_coverage(console, report.get("coverage"))
+    for fx in _endpoint_fixes(report):
+        console.print(f"\n[bold]How to fix:[/bold] {fx['action']}", highlight=False)
+        if fx.get("after"):
+            console.print(f"  [green]{fx['after']}[/green]", highlight=False)
+        console.print(f"  [dim]{fx['guidance']}[/dim]", highlight=False)
+    if report.get("scope"):
+        console.print(f"\n[dim]{report['scope']}[/dim]")
+
+
+def _host_text(h: dict) -> str:
+    if h.get("error"):
+        return f"not checked: {h['error']}"
+    return (f"{h['key_exchange']} ({'post-quantum hybrid' if h['post_quantum'] else 'classical'}), "
+            f"{h.get('protocol') or 'unknown protocol'}")
+
+
+def _hosts_summary(hosts: list[dict]) -> str:
+    ok = [h for h in hosts if not h.get("error")]
+    pq = sum(h["post_quantum"] for h in ok)
+    return (f"{len(hosts)} hosts: {pq} post-quantum, {len(ok) - pq} classical-only"
+            + (f", {len(hosts) - len(ok)} not checked" if len(ok) < len(hosts) else ""))
+
+
+def _print_hosts(console, hosts: list[dict] | None) -> None:
+    if not hosts:
+        return
+    console.print(f"\n[bold]{_hosts_summary(hosts)}[/bold]")
+    for h in hosts:
+        color = "dim" if h.get("error") else "green" if h["post_quantum"] else "red"
+        console.print(f"  [{color}]{h['host']}: {_host_text(h)}[/{color}]", markup=True, highlight=False)
+
+
+def _print_coverage(console, c: dict | None) -> None:
+    if not c:
+        return
+    langs = ", ".join(f"{k} {n}" for k, n in c["languages"].items()) or "none"
+    console.print(f"\n[bold]Coverage[/bold]: {c['files_scanned']} files scanned ({langs}); "
+                  f"skipped: {_skipped_text(c['skipped'])}")
+    console.print("Not inspected:")
+    for item in c["not_inspected"]:
+        console.print(f"  - {item}")
+    console.print(f"[dim]{c['note']}[/dim]")
 
 
 def _sarif_location(f: dict) -> dict:
@@ -154,7 +299,8 @@ def _sarif_location(f: dict) -> dict:
     raw = f.get("file_path") or ""
     host, _, bracket = raw.partition(" [")
     location = {
-        "physicalLocation": {"artifactLocation": {"uri": f"https://{host}"}},
+        "physicalLocation": {"artifactLocation": {
+            "uri": f"{'ssh' if bracket == 'ssh]' else 'https'}://{host}"}},
     }
     if bracket:
         location["logicalLocations"] = [{
@@ -210,6 +356,17 @@ def print_diff(d: dict) -> None:
             console.print(f"  [dim]... and {len(items) - 12} more {label.lower()}[/dim]")
 
     console.print(f"  [dim]{d['caveat']}[/dim]")
+
+
+def _endpoint_fixes(report: dict) -> list[dict]:
+    """The server-config fixes of live findings, once each."""
+    seen, out = set(), []
+    for f in report["findings"]:
+        fx = f.get("fix") or {}
+        if (f.get("origin") == "endpoint" and f.get("risk_level") != RISK_LOW
+                and fx.get("guidance") and fx["action"] in _ENDPOINT_ACTIONS and fx["action"] not in seen):
+            seen.add(fx["action"]); out.append(fx)
+    return out
 
 
 def _print_endpoint(console, e: dict | None) -> None:
@@ -346,6 +503,25 @@ def _print_plain(report: dict) -> None:
     for f in report["findings"]:
         print(f"{f['risk_level']:<6} {_location(f)}:{f['line_number']}  "
               f"{f['algorithm']} -> {f['recommendation']}")
+    if report.get("hosts"):
+        print(_hosts_summary(report["hosts"]))
+        for h in report["hosts"]:
+            print(f"  {h['host']}: {_host_text(h)}")
+    if report["findings"] and report.get("cnsa2"):
+        print(_cnsa2_text(report["cnsa2"]))
+    c = report.get("coverage")
+    if c:
+        print(f"Coverage: {c['files_scanned']} files scanned; skipped: {_skipped_text(c['skipped'])}")
+        for item in c["not_inspected"]:
+            print(f"  not inspected: {item}")
+        print(c["note"])
+    for fx in _endpoint_fixes(report):
+        print(f"How to fix: {fx['action']}")
+        if fx.get("after"):
+            print(f"  {fx['after']}")
+        print(f"  {fx['guidance']}")
+    if report.get("scope"):
+        print(report["scope"])
 
 
 # --------------------------------------------------------------------------- #
@@ -363,11 +539,23 @@ def to_json(report: dict) -> str:
 
 
 _CBOM_PRIMITIVE = {
-    "rsa": "pke", "ecc": "signature", "dsa": "signature", "dh": "key-agree",
+    "rsa": "pke", "ecc": "signature", "wallet": "signature", "dsa": "signature", "dh": "key-agree",
     "md5": "hash", "sha1": "hash", "sha256": "hash",
     "3des": "block-cipher", "rc4": "stream-cipher", "aes128": "block-cipher",
     "tls_old": "other", "tls12": "other",
 }
+
+
+def _unique(occ: list[dict]) -> list[dict]:
+    """CBOM occurrences with repeated (location, line) pairs dropped, order kept."""
+    seen: set[tuple] = set()
+    out: list[dict] = []
+    for o in occ:
+        key = (o["location"], o["line"])
+        if key not in seen:
+            seen.add(key)
+            out.append(o)
+    return out
 
 
 def to_cbom(report: dict) -> str:
@@ -406,7 +594,7 @@ def to_cbom(report: dict) -> str:
                     "nistQuantumSecurityLevel": 0 if f["risk_level"] == RISK_HIGH else 1,
                 },
             },
-            "evidence": {"occurrences": g["occ"]},
+            "evidence": {"occurrences": _unique(g["occ"])},
             "properties": [
                 {"name": "quantumsafe:risk", "value": f["risk_level"]},
                 {"name": "quantumsafe:recommendation", "value": f["recommendation"]},
@@ -441,7 +629,9 @@ def to_cbom(report: dict) -> str:
             "type": "library",
             "bom-ref": ref,
             "name": lib["component"],
-            "evidence": {"occurrences": lib["occ"]},
+            # A library has one finding per algorithm it provides, all at the
+            # same manifest line; list that location once.
+            "evidence": {"occurrences": _unique(lib["occ"])},
             "properties": [
                 {"name": "quantumsafe:origin", "value": "dependency"},
                 {"name": "quantumsafe:scope", "value": lib["scope"] or "direct"},
@@ -485,7 +675,7 @@ def to_badge_svg(report: dict) -> str:
     band = report["risk_band"]
     color = {"Low": "#00FF88", "Medium": "#FFB800", "High": "#FF4444", "Critical": "#FF4444"}.get(band, "#888")
     label = "quantum risk"
-    value = f"{score}/100 {band}"
+    value = html.escape(f"{score}/100 {band}")
     # Approximate text widths (~6.5px/char + padding).
     lw = int(len(label) * 6.5) + 12
     vw = int(len(value) * 6.5) + 14
@@ -600,6 +790,33 @@ def to_html(report: dict) -> str:
     rows_html = "".join(rows) or '<tr><td colspan="6" class="muted">No quantum-vulnerable cryptography detected.</td></tr>'
 
     s = report["summary"]
+    n = report.get("cnsa2")
+    cnsa2_html = (f'<p>{e(_cnsa2_text(n))}<br><span class="muted">{e(n["note"])}</span></p>'
+                  if n and report["findings"] else "")
+    scope_html = (f'<div class="card"><p class="muted">{e(report["scope"])}</p></div>'
+                  if report.get("scope") else "")
+    hosts = report.get("hosts")
+    hosts_html = ""
+    if hosts:
+        items = "".join(f"<tr><td class=\"mono\">{e(h['host'])}</td><td>{e(_host_text(h))}</td></tr>" for h in hosts)
+        hosts_html = f"""
+  <div class="card">
+    <h2>{e(_hosts_summary(hosts))}</h2>
+    <table><thead><tr><th>Host</th><th>Key exchange</th></tr></thead><tbody>{items}</tbody></table>
+  </div>"""
+    c = report.get("coverage")
+    coverage_html = ""
+    if c:
+        langs = ", ".join(f"{e(k)} {n}" for k, n in c["languages"].items()) or "none"
+        items = "".join(f"<li>{e(i)}</li>" for i in c["not_inspected"])
+        coverage_html = f"""
+  <div class="card">
+    <h2>Coverage</h2>
+    <p>{c['files_scanned']} files scanned ({langs}). Skipped: {e(_skipped_text(c['skipped']))}.</p>
+    <p class="muted">Not inspected:</p>
+    <ul>{items}</ul>
+    <p class="muted">{e(c['note'])}</p>
+  </div>"""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -613,6 +830,7 @@ def to_html(report: dict) -> str:
   .num {{ text-align:right; }}
   .muted {{ color:#7a7a8c; font-size:12px; }}
   h1 {{ font-size:20px; margin:0 0 4px; }}
+  h2 {{ font-size:16px; margin:0 0 8px; }}
   .score {{ font-size:56px; font-weight:700; color:{accent}; font-family:"SFMono-Regular",ui-monospace,Consolas,monospace; }}
   .card {{ background:#12121a; border:1px solid #23232f; border-radius:10px; padding:24px; margin-bottom:24px; }}
   .pills span {{ display:inline-block; margin-right:16px; font-family:ui-monospace,monospace; }}
@@ -647,8 +865,8 @@ def to_html(report: dict) -> str:
         <tr><th>File</th><th>Line</th><th>Algorithm</th><th>Risk</th><th>Why</th><th>Recommendation</th></tr>
       </thead>
       <tbody>{rows_html}</tbody>
-    </table>
-  </div>
+    </table>{cnsa2_html}
+  </div>{hosts_html}{coverage_html}{scope_html}
   <div class="footer">
     Based on NIST Post-Quantum Cryptography Standards (FIPS 203, 204, 205).
     This report is for awareness and is not a substitute for a professional cryptographic audit.

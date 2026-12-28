@@ -7,16 +7,14 @@
   <img src="https://img.shields.io/pypi/pyversions/quantumsafe-scan?style=flat-square&logo=python&logoColor=white" alt="Python versions">
   <a href="https://github.com/Danny-397/Quantum-Safe-Scan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Danny-397/Quantum-Safe-Scan/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI status"></a>
   <a href="https://github.com/Danny-397/Quantum-Safe-Scan/tags"><img src="https://img.shields.io/github/v/tag/Danny-397/Quantum-Safe-Scan?style=flat-square&logo=github&label=version&color=5b73e8" alt="Latest version"></a>
-  <a href="https://github.com/Danny-397/Quantum-Safe-Scan"><img src="https://img.shields.io/github/stars/Danny-397/Quantum-Safe-Scan?style=flat-square&logo=github" alt="Stars"></a>
-  <img src="https://img.shields.io/github/last-commit/Danny-397/Quantum-Safe-Scan?style=flat-square&color=555" alt="Last commit">
   <img src="https://img.shields.io/github/license/Danny-397/Quantum-Safe-Scan?style=flat-square&color=3fb950" alt="License: MIT">
   <a href="https://doi.org/10.5281/zenodo.23843488"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23843488-5b73e8?style=flat-square" alt="DOI 10.5281/zenodo.23843488"></a>
   <br>
-  <img src="https://img.shields.io/badge/tests-560%20passing-3fb950?style=flat-square&logo=pytest&logoColor=white" alt="560 tests passing">
-  <img src="https://img.shields.io/badge/benchmark-100%25%20precision-3fb950?style=flat-square" alt="100% precision on benchmark">
+  <img src="https://img.shields.io/badge/tests-647%20passing-3fb950?style=flat-square&logo=pytest&logoColor=white" alt="647 tests passing">
+  <a href="benchmark/RESULTS-precision-current.md"><img src="https://img.shields.io/badge/real--code%20precision-95%25-3fb950?style=flat-square" alt="95% precision on a random sample of real-code findings"></a>
+  <a href="benchmark/README.md#recall-on-real-code-recall_samplepy"><img src="https://img.shields.io/badge/held--out%20recall-88%25-3fb950?style=flat-square" alt="88% recall on held-out real code"></a>
   <img src="https://img.shields.io/badge/SARIF%202.1.0-schema--validated-3fb950?style=flat-square" alt="SARIF schema-validated">
   <img src="https://img.shields.io/badge/NIST-FIPS%20203%2F204%2F205-5b73e8?style=flat-square" alt="NIST FIPS 203/204/205">
-  <img src="https://img.shields.io/badge/PRs-welcome-5b73e8?style=flat-square" alt="PRs welcome">
 </p>
 
 <strong>Scan your code for the encryption quantum computers will break, score it 0&ndash;100, and get the NIST-approved replacement for every finding &mdash; free &amp; open source.</strong>
@@ -49,6 +47,25 @@ algorithms and a from-scratch lattice (LWE) key-encapsulation mechanism.
 > cryptographic audit. Findings are heuristic and may include false
 > positives/negatives.
 
+## Start here
+
+QuantumSafe checks four places for cryptography a quantum computer will break:
+
+| What | How | What you get |
+|------|-----|--------------|
+| **Your code** | `quantumsafe scan --path .` | Every RSA, ECC and Diffie-Hellman use across 11 languages, ranked, with the NIST replacement and a call-site fix |
+| **A website** | `quantumsafe scan --url example.com`, or [quantumsafescan.com](https://quantumsafescan.com) | Whether its TLS key exchange is post-quantum (X25519MLKEM768), its certificate chain, and the server config line that fixes it |
+| **An SSH server** | `quantumsafe scan --ssh example.com` | Whether it offers ML-KEM or sntrup761 key exchange, any algorithms that are weak today, and the sshd fix |
+| **A crypto wallet** | [quantumsafescan.com/crypto.html](https://quantumsafescan.com/crypto.html) | Which Bitcoin and Ethereum addresses have exposed public keys, and an unsigned transaction to move them that your own wallet signs |
+
+Install with `pip install quantumsafe-scan`. Check many hosts at once with
+`--urls hosts.txt` (one per line, `ssh://` for SSH servers), and fail a CI build
+on HIGH findings or anything outside NSA's CNSA 2.0 suite with the
+[GitHub Action](#use-in-ci-github-action).
+
+Every result says what it checked and what it did not: a clean result means
+nothing quantum-vulnerable was found there, not that everything is quantum-safe.
+
 ---
 
 ## The three layers
@@ -60,7 +77,7 @@ solution:
 | Layer | Module | What it does |
 |-------|--------|--------------|
 | **1. Attack** | [`quantum/`](quantum/) | Shor's and Grover's algorithms in **Qiskit**, run on a quantum simulator. At simulator scale Shor factors a small number and reconstructs a toy RSA key — an educational demonstration of *why* RSA/ECC are rated HIGH (not a break of real key sizes). |
-| **2. Detection** | [`cli/`](cli/) | A hybrid **AST + regex** static-analysis engine over 11 languages, with cross-language usage-awareness, **dependency + lockfile scanning**, **reachability ranking**, and **call-site-specific fixes**, that scores risk and produces a NIST-aligned migration plan. **100% precision on the labeled [benchmark](benchmark/)** (18 files), **100% recall on 50 seeded cases**, and **93% precision (95% CI 86–97%) on a random, hand-labeled sample of 100 findings in real PyPI packages** — see [methodology](benchmark/RESULTS.md) and [real-code precision](benchmark/RESULTS-precision.md). |
+| **2. Detection** | [`cli/`](cli/) | A hybrid **AST + regex** static-analysis engine over 11 languages, with cross-language usage-awareness, **dependency + lockfile scanning**, **reachability ranking**, and **call-site-specific fixes**, that scores risk and produces a NIST-aligned migration plan. **100% precision on the labeled [benchmark](benchmark/)** (18 files), **100% recall on 50 seeded cases**, and **95% precision (95% CI 89–98%) on a fresh random, hand-labeled sample of 100 findings in real PyPI packages, scanned with 0.4.2** (0.3.2 also scored 95% and 0.3.1 93% on earlier samples), and **88% recall (95% CI 71–96%) on a held-out random sample of real files with every usage labeled by hand**, unchanged on 0.4.2 — see [methodology](benchmark/RESULTS.md), [real-code precision](benchmark/RESULTS-precision-v04.md) and [real-code recall](benchmark/README.md#recall-on-real-code-recall_samplepy). |
 | **3. Fix** | [`pqc/`](pqc/) | A from-scratch **lattice (LWE) key-encapsulation mechanism** — the math behind CRYSTALS-Kyber / ML-KEM — so the recommended fix is runnable and provable. |
 
 The detection layer ships through three surfaces that share **one** engine:
@@ -176,6 +193,8 @@ score = min(100, 15*HIGH + 5*MEDIUM + 1*LOW)
 | 31–60 | Medium | Plan migration |
 | 61–80 | High | Prioritize migration |
 | 81–100 | Critical | Immediate action required |
+
+Any HIGH finding makes the band at least **Medium**: a score of 15 or 30 from one or two HIGH findings is still cryptography a quantum computer breaks.
 
 ---
 
@@ -444,7 +463,13 @@ construction — 50 real quantum-vulnerable API calls (many idiomatic variants
 per family, 7 languages) that must be detected, plus 50 comment/string decoys
 that must not be. Latest run: **100% recall, 100% mutation precision**
 ([RESULTS-seeded.md](benchmark/RESULTS-seeded.md)), enforced by
-`tests/test_seeded.py`. Honest limits are documented in
+`tests/test_seeded.py`. Seeded cases only test the patterns someone thought to
+write, so recall is also measured on **real code**: random files from 37 pinned
+PyPI packages, every quantum-vulnerable usage labeled by hand before scanning. The
+first sample found 68%, and its misses drove the fixes; a held-out sample labeled
+afterwards finds **88% (95% CI 71–96%)**, unchanged when re-scored with 0.4.2
+([how, and every miss](benchmark/README.md#recall-on-real-code-recall_samplepy)).
+Honest limits are documented in
 [benchmark/README.md](benchmark/README.md) — these are regression benchmarks, not
 a claim of perfection on arbitrary code.
 
@@ -622,7 +647,10 @@ quantumsafe version
 | `--taint` | Also run interprocedural data-flow analysis (Python): flag quantum-vulnerable crypto reached through wrapper functions, **across files** (whole-program call graph with import resolution), not just direct calls |
 | `--no-deps` | Skip dependency scanning (on by default): parses manifests **and lockfiles** (`requirements.txt`, `pyproject.toml`, `package.json`, `go.mod`, `pom.xml`, `Gemfile`, `package-lock.json`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `yarn.lock`, `go.sum`) and flags known quantum-vulnerable crypto libraries (with purl + direct/transitive scope) in the CBOM |
 | `--no-rank` | Skip reachability ranking (on by default): labels each source finding `reachable` / `test-example` / `unreferenced` so exploitable findings sort above dead or example code |
+| `--urls FILE` | Run the `--url` check on every host in a file, 8 at a time (one per line, `#` comments, up to 200; `ssh://host[:port]` lines get the `--ssh` check instead) and write one report with a per-host table: which use a post-quantum hybrid and which are classical-only |
+| `--ssh HOST` | Check a live SSH server (port 22 or 2222). Reads the key-exchange and host-key lists the server announces before login, the same one connection `ssh-keyscan` makes, and reports whether it offers a post-quantum hybrid (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`). No login, no keys sent |
 | `--fail-on-high` | Exit non-zero on any HIGH finding (CI gate) |
+| `--fail-on-cnsa2` | Exit non-zero on any finding outside NSA's CNSA 2.0 suite (CI gate for the 1 Jan 2027 procurement rule) |
 | `--baseline` | Compare against a saved JSON report: fixed / new / unchanged |
 | `--fail-on-new` | With `--baseline`, exit non-zero only on NEW findings (the ratchet) |
 | `--secrecy-years` | How long the data must stay confidential — enables the migration horizon |
@@ -668,7 +696,7 @@ jobs:
           # baseline: quantumsafe-baseline.json
           # fail-on-new: "true"
 
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: quantumsafe.sarif
           category: quantumsafe
@@ -680,7 +708,9 @@ jobs:
 | `output` | `quantumsafe.sarif` | Where to write the SARIF report |
 | `exclude` | *(none)* | Comma-separated globs to skip |
 | `fail-on-high` | `"false"` | Exit non-zero if any HIGH finding is present |
-| `version` | *(latest)* | Pin `quantumsafe-scan`, e.g. `0.3.1` |
+| `ssh` | `""` | Check this live SSH server (host or host:port) instead of scanning `path`; pair with `fail-on-high` to fail while it offers only classical algorithms (quantumsafe-scan 0.4.3+) |
+| `fail-on-cnsa2` | `"false"` | Exit non-zero if any finding is outside NSA's CNSA 2.0 suite (quantumsafe-scan 0.4.1+) |
+| `version` | *(latest)* | Pin `quantumsafe-scan`, e.g. `0.4.9` |
 
 Pin to a released tag rather than `@main` once one exists — `@main` moves under
 you, which is the same class of problem as an unpinned linter.
@@ -813,7 +843,7 @@ docker compose up --build
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                     # 560 tests; in-memory DB, no setup
+pytest -q                     # 647 tests; in-memory DB, no setup
 ```
 
 Seed a demo account so the dashboard is populated:
@@ -932,8 +962,8 @@ not gates on the core detection, which is the part that should always be open.
 
 Every release is archived on Zenodo. To cite QuantumSafe, use
 [10.5281/zenodo.23843488](https://doi.org/10.5281/zenodo.23843488), which always
-resolves to the newest version; v0.3.1 on its own is
-[10.5281/zenodo.23843498](https://doi.org/10.5281/zenodo.23843498). GitHub's
+resolves to the newest version; v0.4.9 on its own is
+[10.5281/zenodo.25509575](https://doi.org/10.5281/zenodo.25509575). GitHub's
 "Cite this repository" button reads the same details from
 [CITATION.cff](CITATION.cff).
 

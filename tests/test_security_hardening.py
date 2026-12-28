@@ -122,3 +122,162 @@ def test_password_longer_than_72_bytes_registers_and_logs_in(client):
     email = _register(client, password=password)
     login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert login.status_code == 200
+
+
+def test_verify_link_lands_on_the_sign_in_page(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(auth, "send_email", lambda subject, to, body: sent.append(body))
+    _register(client)
+    path = re.search(r"(/api/v1/auth/verify\?token=\S+)", sent[0]).group(1)
+
+    first = client.get(path)
+    assert first.status_code == 302
+    assert first.headers["Location"].endswith("/login.html?verified=1")
+    again = client.get(path)
+    assert again.headers["Location"].endswith("/login.html?verified=0")
+
+
+def test_registration_does_not_wait_for_the_mail_server(client, app, monkeypatch):
+    """A stalled mail server held the request for minutes: the account existed, the page said it failed."""
+    import threading
+    release, started = threading.Event(), threading.Event()
+
+    def stalled(_msg):
+        started.set()
+        release.wait(10)
+    monkeypatch.setitem(app.config, "MAIL_SERVER", "smtp.example.com")
+    monkeypatch.setattr(auth, "_use_reachable_mail_port", lambda _app: None)
+    monkeypatch.setattr(auth.mail, "send", stalled)
+    timer = threading.Timer(5, release.set)      # an inline send would hold the request this long
+    timer.start()
+    resp = client.post("/api/v1/auth/register",
+                       json={"email": "slow-mail@test.com", "password": "password123", "accept_terms": True})
+    answered_first = not release.is_set()
+    timer.cancel()
+    assert started.wait(5)
+    release.set()
+    assert resp.status_code == 201 and answered_first
+
+
+def test_dead_database_connections_are_replaced():
+    """Neon closes idle connections; reusing one turned the next sign-in into a 500."""
+    assert Config.SQLALCHEMY_ENGINE_OPTIONS["pool_pre_ping"] is True
+
+
+@pytest.mark.parametrize("blocked, expected", [(True, 2525), (False, 587)])
+def test_email_falls_back_to_2525_when_587_is_blocked(app, monkeypatch, blocked, expected):
+    """Render's free plan drops outbound 587, so no email ever left the server."""
+    import types
+
+    def connect(_address, timeout):
+        if blocked:
+            raise TimeoutError
+        return types.SimpleNamespace(close=lambda: None)
+    state = types.SimpleNamespace(server="smtp.example.com", port=587)
+    monkeypatch.setitem(app.extensions, "mail", state)
+    monkeypatch.setattr(auth.socket, "create_connection", connect)
+    auth._use_reachable_mail_port(app)
+    assert state.port == expected
+
+
+def _damaged_zip():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.py", "x = 1\n" * 200)
+    raw = bytearray(buf.getvalue())
+    raw[36:44] = b"\xff" * 8
+    return bytes(raw)
+
+
+def _encrypted_zip():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("a.py", "x = 1\n")
+    raw = bytearray(buf.getvalue())
+    raw[6] |= 1                                   # encrypted flag, local header
+    raw[raw.index(b"PK\x01\x02") + 8] |= 1        # and central directory
+    return bytes(raw)
+
+
+@pytest.mark.parametrize("data, words", [(b"not a zip", "valid .zip"), (_damaged_zip(), "valid .zip"),
+                                         (_encrypted_zip(), "Password-protected")])
+def test_unreadable_zip_gets_a_clear_message(client, data, words):
+    """A corrupt upload was an unhandled 500."""
+    resp = client.post("/api/v1/scan", data={"file": (io.BytesIO(data), "code.zip")},
+                       content_type="multipart/form-data")
+    assert resp.status_code == 400 and words in resp.get_json()["error"]
+
+
+def test_missing_or_private_repo_gets_a_clear_message(client, monkeypatch):
+    import types
+
+    from quantumsafe import scanner
+    monkeypatch.setattr(scanner.shutil, "which", lambda _name: "git")
+    monkeypatch.setattr(scanner.subprocess, "run", lambda *a, **k: types.SimpleNamespace(
+        returncode=128, stderr="fatal: could not read Username for 'https://github.com'"))
+    resp = client.post("/api/v1/scan", json={"repo_url": "https://github.com/a/missing"})
+    assert resp.status_code == 400 and "Repository not found" in resp.get_json()["error"]
+
+
+def _login(client, email, password):
+    r = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    return r.get_json()["token"]
+
+
+def test_password_reset_signs_out_old_sessions_and_verifies_the_address(client, monkeypatch):
+    email = _register(client)
+    old = _login(client, email, "password123")
+    head = {"Authorization": f"Bearer {old}"}
+    assert client.get("/api/v1/auth/me", headers=head).status_code == 200
+    r = client.post("/api/v1/auth/reset", json={
+        "token": _reset_token(client, monkeypatch, email), "password": "newpassword456"})
+    assert r.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=head).status_code == 401
+    new = _login(client, email, "newpassword456")
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new}"})
+    assert me.status_code == 200 and me.get_json()["user"]["email_verified"] is True
+
+
+def test_alert_mail_only_goes_to_verified_addresses(app, monkeypatch):
+    import types
+
+    import api
+    sent = []
+    monkeypatch.setattr(api, "send_email", lambda subject, to, body: sent.append(to))
+    report = {"summary": {"high": 3, "medium": 0, "low": 0}, "target": "t",
+              "risk_score": 90, "risk_band": "High"}
+    with app.app_context():
+        for verified in (False, True):
+            user = types.SimpleNamespace(alert_on_high=True, email_verified=verified, email=f"{verified}@x.com")
+            api._maybe_send_alert(user, types.SimpleNamespace(id=1), report)
+    assert sent == ["True@x.com"]
+
+
+def test_imported_numbers_are_clamped_and_csv_formulas_are_text():
+    import api
+    assert api._count(10**30) == 2**31 - 1 and api._count(-5) == 0 and api._count(None) == 0
+    assert api._csv_cell('=HYPERLINK("http://evil")').startswith("'=")
+    assert api._csv_cell("src/app.py") == "src/app.py"
+
+
+@pytest.mark.parametrize("name", [5, ["a"], "a\x00.py", "x" * 5000 + ".py"])
+def test_demo_scan_survives_a_bad_filename(client, name):
+    assert client.post("/api/v1/demo-scan", json={"code": "x = 1", "filename": name}).status_code == 200
+
+
+def test_symlinks_out_of_a_scanned_repo_are_not_followed(tmp_path):
+    from cli.callgraph import cross_file_taint
+    from cli.dependencies import scan_dependencies
+    from cli.scanner import scan_path
+
+    secret = tmp_path / "outside.py"
+    secret.write_text("import hashlib\nhashlib.md5(b'x')\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ok.py").write_text("import hashlib\nhashlib.md5(b'x')\n")
+    (repo / "link.py").symlink_to(secret)
+    (repo / "endless.py").symlink_to("/dev/zero")
+    (repo / "requirements.txt").symlink_to("/dev/zero")
+    assert {f.file_path for f in scan_path(str(repo))} == {"ok.py"}
+    scan_dependencies(str(repo))
+    cross_file_taint(str(repo))

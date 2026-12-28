@@ -1,8 +1,12 @@
 
-/* QuantumSafe — Enterprise Slate.
-   Graphite surfaces, one restrained indigo accent, hairline borders. System
-   type with tabular figures for data; monospace for the things that really
-   are code -- snippets, terminal output, URLs, cipher and algorithm names. */
+/* QuantumSafe — Enterprise Slate, "Lattice" edition.
+   Graphite surfaces, one indigo accent (with a periwinkle highlight), hairline
+   borders. System type with tabular figures for data; monospace for the things
+   that really are code -- snippets, terminal output, URLs, cipher and
+   algorithm names. The site's own motifs live in the "Lattice layer" at the
+   end of this file: a lattice point field (post-quantum KEMs are lattice
+   schemes), scan-frame corner brackets taken from the logo, and a slow scan
+   line on the terminal. */
 
 :root {
   /* Enterprise Slate — GitHub/Linear-style graphite, one restrained indigo accent. */
@@ -27,8 +31,15 @@
   --text: #e6edf3;
   --muted: #8b949e;
   --muted-2: #7d8794;   /* nudged lighter to clear AA contrast on the slate bg */
-  --r: 10px;
-  --r-sm: 6px;
+  --accent-hi: #8ea0f2;     /* periwinkle highlight: hovers, eyebrows, glows */
+  --well: #070a10;          /* code wells and inputs */
+  --lift: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0) 55%);
+  --edge: inset 0 1px 0 rgba(255,255,255,.05);
+  --shadow: 0 1px 2px rgba(0,0,0,.35), 0 22px 50px -30px rgba(0,0,0,.85);
+  --glow: 0 10px 30px -12px rgba(91,115,232,.65);
+  --lattice-dot: rgba(142,160,242,.26);
+  --r: 12px;
+  --r-sm: 8px;
   /* motion: hovers and toggles, panels, data (gauge, meters), entrances */
   --ease: cubic-bezier(.2, .7, .2, 1);
   --fast: .16s; --med: .24s; --data: .35s; --enter: .45s;
@@ -122,7 +133,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.02em; font-weight: 6
   display: flex; align-items: center; justify-content: space-between;
   padding: 15px 28px; border-bottom: 1px solid var(--border);
   position: sticky; top: 0; z-index: 20;
-  background: rgba(13,17,23,.8); backdrop-filter: blur(12px) saturate(140%);
+  background: #0d1117;
 }
 .brand { display: flex; align-items: center; gap: 9px; font-family: var(--display); font-weight: 700; font-size: 16px; }
 .brand .logo { width: 24px; height: 24px; display: block; flex: none; }
@@ -436,7 +447,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.02em; font-weight: 6
 .scale-track .s-high { background: var(--high); }
 .scale-track .s-crit { background: var(--danger); }
 .scale-marker { position: absolute; top: 0; width: 3px; height: 16px; background: #fff;
-  border-radius: 2px; box-shadow: 0 0 8px rgba(255,255,255,.75); transform: translateX(-1.5px); transition: left var(--data) var(--ease); }
+  border-radius: 2px; box-shadow: 0 0 0 2px var(--well); transform: translateX(-1.5px); transition: left var(--data) var(--ease); }
 .scale-legend { display: flex; justify-content: space-between; margin-top: 10px;
   font-family: var(--sans); font-size: 11.5px; gap: 8px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .scale-legend span { white-space: nowrap; }
@@ -511,7 +522,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.02em; font-weight: 6
 .score-demo-tag { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 10px;
   font-family: var(--sans); font-size: 11px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none;
-  box-shadow: 0 0 0 0 rgba(91,115,232,.5); animation: qs-pulse 1.9s infinite; }
+  display: none; }
 @keyframes qs-pulse { 0% { box-shadow: 0 0 0 0 rgba(91,115,232,.5); }
   70% { box-shadow: 0 0 0 8px rgba(91,115,232,0); } 100% { box-shadow: 0 0 0 0 rgba(91,115,232,0); } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
@@ -656,11 +667,11 @@ html.qs-anim .reveal.in { opacity: 1; transform: none; }
 
   /* Dashboard shell: sidebar collapses into a sticky top bar with a
      horizontally-scrolling nav strip so it never eats the whole first screen. */
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar {
     position: sticky; top: 0; z-index: 20; height: auto;
     border-right: none; border-bottom: 1px solid var(--border);
-    padding: 12px 24px; background: rgba(13,17,23,.92); backdrop-filter: blur(12px) saturate(140%);
+    padding: 12px 24px; background: #0d1117;
   }
   .sidebar .brand { margin: 0 0 10px; }
   .sidebar nav { flex-direction: row; gap: 2px; overflow-x: auto; -webkit-overflow-scrolling: touch;
@@ -682,7 +693,7 @@ html.qs-anim .reveal.in { opacity: 1; transform: none; }
   .nav-links {
     display: none; position: absolute; top: 100%; left: 0; right: 0;
     flex-direction: column; align-items: stretch; gap: 0;
-    background: rgba(13,17,23,.98); backdrop-filter: blur(12px) saturate(140%);
+    background: #0d1117;
     border-bottom: 1px solid var(--border); padding: 6px 24px 14px;
     box-shadow: 0 24px 40px -30px rgba(0,0,0,.8);
   }
@@ -779,3 +790,275 @@ html.qs-anim .reveal.in { opacity: 1; transform: none; }
   .fix-count { grid-column: 2; }
   .fix-rec { white-space: normal; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Lattice layer — what makes QuantumSafe look like itself.
+   Same graphite + indigo palette, kept flat: no glows, blurs, glass or
+   gradient text. Two motifs: scan-frame brackets (the logo's corner marks)
+   around the terminal and the scanner, and a slow scan line down the hero
+   terminal (off for reduced motion). Surfaces lift by tone, not outlines.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+html, body { overflow-x: clip; }
+::selection { background: rgba(91,115,232,.38); color: #fff; }
+html { scrollbar-color: #2a313c transparent; }
+h1, h2, h3 { text-wrap: balance; }
+a:hover { color: var(--accent-hi); }
+
+/* ---- Eyebrows: mono, tracked, with a lattice node; section ones are numbered ---- */
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-family: var(--mono); font-size: 11.5px; font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--accent-hi);
+}
+.eyebrow::before {
+  content: none;
+}
+main { counter-reset: qs-sec; }
+main > .section .section-head .eyebrow::before {
+  counter-increment: qs-sec; content: counter(qs-sec, decimal-leading-zero) " /";
+  width: auto; height: auto; transform: none; background: none; box-shadow: none;
+  color: var(--muted-2); letter-spacing: .06em;
+}
+
+/* ---- Nav ---- */
+.nav { background: #0d1117; border-bottom-color: rgba(255,255,255,.06); }
+.brand { letter-spacing: -.01em; }
+
+/* ---- Buttons: lit from above, indigo glow on the primary ---- */
+.btn { background: rgba(255,255,255,.03); box-shadow: var(--edge); }
+.btn:hover { background: rgba(91,115,232,.08); box-shadow: var(--edge); }
+.btn-primary {
+  background: #4659de; box-shadow: none;
+}
+.btn-primary:hover {
+  background: #5468e6; box-shadow: none; transform: none;
+}
+.btn-ghost, .btn-ghost:hover { box-shadow: none; background: transparent; }
+.btn-danger { box-shadow: none; }
+.btn-link { transition: color var(--fast) var(--ease); }
+
+/* ---- Hero ---- */
+.hero h1 { font-size: 58px; letter-spacing: -.042em; line-height: 1.02; }
+.hero h1 .grn { background: none; color: var(--accent-hi); -webkit-text-fill-color: currentColor; }
+.hero .sub { color: #9aa4b2; }
+.hero-note { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; letter-spacing: .02em; }
+
+/* ---- Terminal: deep well, centred glow seam, scan-frame brackets, scan line ---- */
+.terminal {
+  overflow: visible; border-radius: var(--r);
+  background: var(--well);
+  border-color: rgba(142,160,242,.18);
+  box-shadow: 0 24px 48px -32px rgba(0,0,0,.8);
+}
+.terminal::before { display: none; }
+.term-head { border-radius: var(--r) var(--r) 0 0; background: rgba(255,255,255,.025); }
+.term-body { position: relative; }
+.term-body::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(91,115,232,0), rgba(91,115,232,.09) 50%, rgba(91,115,232,0));
+  background-size: 100% 90px; background-repeat: no-repeat;
+  animation: qs-scanline 6.5s cubic-bezier(.45,0,.55,1) infinite;
+}
+@keyframes qs-scanline { 0% { background-position: 0 -90px; } 70%, 100% { background-position: 0 calc(100% + 90px); } }
+@media (prefers-reduced-motion: reduce) { .term-body::after { animation: none; display: none; } }
+
+/* Scan-frame brackets: four L-marks drawn with gradients, sitting just outside
+   the panel like a viewfinder. Used on the terminal and the scanner only. */
+.terminal::after, .scan-primary::after {
+  content: ""; position: absolute; inset: -9px; pointer-events: none;
+  --bk: rgba(142,160,242,.55); --bl: 14px; --bw: 1.5px;
+  background:
+    linear-gradient(var(--bk), var(--bk)) top left / var(--bl) var(--bw),
+    linear-gradient(var(--bk), var(--bk)) top left / var(--bw) var(--bl),
+    linear-gradient(var(--bk), var(--bk)) top right / var(--bl) var(--bw),
+    linear-gradient(var(--bk), var(--bk)) top right / var(--bw) var(--bl),
+    linear-gradient(var(--bk), var(--bk)) bottom left / var(--bl) var(--bw),
+    linear-gradient(var(--bk), var(--bk)) bottom left / var(--bw) var(--bl),
+    linear-gradient(var(--bk), var(--bk)) bottom right / var(--bl) var(--bw),
+    linear-gradient(var(--bk), var(--bk)) bottom right / var(--bw) var(--bl);
+  background-repeat: no-repeat;
+}
+.term-caption { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; margin-top: 16px; }
+
+/* ---- Section rhythm: fading hairlines instead of full-width rules ---- */
+.section, .footer { position: relative; border-top: 0; }
+.section::before, .footer::before {
+  content: ""; position: absolute; top: 0; left: 24px; right: 24px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-strong) 18%, var(--border-strong) 82%, transparent);
+}
+.section-head h2 { font-size: 40px; letter-spacing: -.035em; color: #f0f4fa; }
+.section-head .lead { color: #9aa4b2; }
+
+/* ---- Surfaces: tone + top light + inner highlight ---- */
+.card, .steps, .detect, .ci-block, .score-cycle-card, .demo-score-card, .demo-findings,
+.auth-card, .mig-item, .cta-band, .scan-tabs {
+  background-image: var(--lift); background-color: var(--panel);
+  box-shadow: var(--edge), var(--shadow);
+}
+.card { border-color: rgba(255,255,255,.07); }
+.card:hover { border-color: rgba(142,160,242,.22); box-shadow: var(--edge), var(--shadow); }
+.score-cycle-card::before, .demo-score-card::before, .auth-card::before, .cta-band::before { display: none; }
+
+/* Wells: code, inputs, tracks share one deep tone with a sunk edge. */
+.code, .ci-yaml, .demo-input, .score-cycle-code, .field input, .home-scan-row input[type="text"],
+.toolbar select, .toolbar input, .scale-track, .demo-bar {
+  background-color: var(--well); box-shadow: inset 0 1px 2px rgba(0,0,0,.45);
+}
+.field input:focus, .home-scan-row input[type="text"]:focus, .demo-input:focus {
+  border-color: var(--accent); box-shadow: inset 0 1px 2px rgba(0,0,0,.45), 0 0 0 3px rgba(91,115,232,.18);
+}
+/* The YAML sample is a <code> inside .ci-block, whose inline-code rule set
+   nowrap and collapsed the workflow onto one line. Restore it. */
+.ci-block .ci-yaml code { white-space: pre; background: none; border: 0; padding: 0; color: inherit; font-size: inherit; }
+
+/* ---- Scanner ---- */
+.scan-tabs { padding: 4px; border-color: rgba(255,255,255,.07); }
+.scan-tab[aria-selected="true"] {
+  background: linear-gradient(180deg, #5468e6, #4b63e0);
+  background: #4659de; box-shadow: none;
+}
+.scan-primary {
+  position: relative; padding: 26px;
+  border-color: rgba(91,115,232,.35);
+  background-image: var(--lift);
+  box-shadow: var(--edge), var(--shadow);
+}
+.scan-primary:hover { transform: none; border-color: rgba(91,115,232,.45); }
+.scan-primary-head h3 { font-size: 18px; }
+.scan-primary-tag { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.scan-chip, .url-chip { background: rgba(91,115,232,.07); box-shadow: var(--edge); }
+
+/* ---- Detection rows: tinted level pills ---- */
+.detect-row { grid-template-columns: 112px 1fr; padding: 22px 26px; }
+.detect-tag {
+  justify-self: start; display: inline-flex; align-items: center; gap: 7px;
+  padding: 4px 10px; border-radius: 999px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+}
+.detect-tag.hi { background: rgba(248,81,73,.1); }
+.detect-tag.me { background: rgba(210,153,34,.1); }
+.detect-tag.lo { background: rgba(63,185,80,.1); }
+.detect-algos { font-size: 14.5px; }
+
+/* ---- Steps: numbered lattice nodes joined by a rail ---- */
+.step { padding: 30px 26px; }
+.step .n {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px;
+  font-family: var(--mono); font-size: 12px; color: var(--accent-hi);
+  background: rgba(91,115,232,.08); border: 1px solid rgba(142,160,242,.25);
+  margin-bottom: 16px;
+}
+.step::after {
+  content: ""; position: absolute; top: 47px; left: 72px; right: 0; height: 1px;
+  background: linear-gradient(90deg, rgba(142,160,242,.3), transparent);
+}
+.step:last-child::after { display: none; }
+.step h3 { font-size: 17px; }
+
+/* ---- Big numbers ---- */
+.score-big, .demo-score, .stat { letter-spacing: -.04em; font-family: var(--display); }
+.scale-marker { box-shadow: 0 0 0 2px var(--well); }
+
+/* ---- Closing CTA ---- */
+.cta-band { padding: 52px 48px; border-color: rgba(91,115,232,.3); }
+.cta-band h2 { font-size: 30px; letter-spacing: -.03em; }
+
+/* ---- App shell ---- */
+.sidebar { background-image: var(--lift); }
+.sidebar nav a.active {
+  background: linear-gradient(90deg, rgba(91,115,232,.16), rgba(91,115,232,.03));
+  color: var(--accent-hi);
+}
+.page-head h1 { font-size: 26px; letter-spacing: -.03em; }
+.auth-shell { position: relative; isolation: isolate; }
+
+@media (max-width: 880px) {
+  .hero h1 { font-size: 40px; }
+  .step::after { display: none; }
+}
+@media (max-width: 640px) {
+  .hero h1 { font-size: 35px; }
+  .section-head h2 { font-size: 26px; }
+  .cta-band { padding: 32px 24px; }
+  .cta-band h2 { font-size: 24px; }
+  .detect-row { grid-template-columns: 1fr; gap: 10px; padding: 18px 20px; }
+  .terminal::after, .scan-primary::after { inset: -6px; --bl: 10px; }
+  .scan-primary { padding: 20px; }
+}
+
+/* Phones: fit the illustrative terminal instead of clipping its RISK column. */
+@media (max-width: 480px) {
+  .terminal .term-body { font-size: 10.5px; padding: 14px 12px 16px; }
+  .terminal .wrap-sm { display: block; padding-left: 4ch; }
+}
+@media (max-width: 340px) { .terminal .term-body { font-size: 9px; } }
+
+/* Scan progress: an estimated bar with the percentage beside it. Flat, no glow. */
+.scan-progress { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+.msg.success + .scan-progress, .msg.error + .scan-progress { margin-top: -6px; }
+.scan-progress[hidden] { display: none; }
+.scan-progress-track { flex: 1; height: 6px; background: var(--well); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+.scan-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+.scan-progress-pct { min-width: 4ch; text-align: right; font-family: var(--mono); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .scan-progress-fill { transition: none; } }
+
+/* ── Touch screens: finger-sized targets (about 44px) ─────────────────────
+   Desktop is unchanged. Chips grow; text links keep their look and get a
+   larger invisible hit area via ::after, so nothing reflows. */
+@media (pointer: coarse) {
+  .scan-chip, .url-chip { min-height: 40px; }
+  .btn-link, .brand, .footer a, .side-legal a, .auth-switch a { position: relative; }
+  .btn-link::after, .brand::after, .footer a::after, .side-legal a::after, .auth-switch a::after {
+    content: ""; position: absolute; inset: -12px -6px;
+  }
+}
+/* Phones: results table headers at 12px, not 11. */
+@media (max-width: 640px) { table.tbl th, .why-label { font-size: 12px; } }
+
+/* ---- crypto address checker (crypto.html) ---- */
+.addr-card { margin: 24px 0 8px; }
+.addr-card h2 { margin-top: 0; }
+.addr-card .msg { margin: 12px 0 0; }
+.addr-verdict { font-size: 18px; margin: 18px 0 6px; }
+.addr-danger { color: var(--danger); }
+.tls-fix { margin-top: 12px; }
+.tls-fix pre { white-space: pre-wrap; word-break: break-all; margin: 6px 0; font-size: 13px; }
+.tls-fix p { font-size: 13px; }
+.tls-scope { font-size: 13px; margin-top: 10px; }
+.addr-warn { border-left: 3px solid var(--danger); padding-left: 10px; }
+.addr-safe { color: var(--safe); }
+.addr-muted { color: var(--muted); }
+.addr-note { font-size: 13px; margin: 14px 0 0; }
+.legal .table-wrap { margin-bottom: 16px; }
+.xpub-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 13.5px; }
+.xpub-row select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 8px 10px; font: inherit; min-height: 40px; }
+.tl-h { font-size: 15px; margin: 22px 0 8px; }
+table.tl td:first-child { width: 90px; white-space: nowrap; }
+.tl-bar { position: relative; display: block; height: 6px; background: var(--panel-2); border-radius: 3px; margin: 6px 0 6px; max-width: 320px; }
+.tl-bar span { position: absolute; top: 0; bottom: 0; background: var(--danger); border-radius: 3px; opacity: .8; }
+.tl-bar span.tl-open { opacity: .45; }
+.tl-label { font-size: 14px; }
+.tl-note { font-size: 13px; }
+.xpub-row[hidden] { display: none; }
+.table-wrap table.tbl.wallet-tbl { min-width: 0; }
+.wallet-tbl td, .wallet-tbl th { padding: 8px 6px; font-size: 13px; }
+.batch { margin-top: 14px; font-size: 13.5px; }
+.batch summary { cursor: pointer; color: var(--accent); }
+.batch label { display: block; margin: 10px 0 6px; }
+.batch textarea { display: block; width: 100%; box-sizing: border-box; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 10px 12px; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; resize: vertical; margin-bottom: 10px; }
+.move-tbl td:first-child { white-space: nowrap; font-weight: 600; }
+.move-tbl td:last-child { white-space: nowrap; }
+.move { margin: 18px 0 6px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+.move summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.move label { display: block; margin: 12px 0 6px; font-size: 13.5px; color: var(--muted); }
+.move input, .move textarea { display: block; width: 100%; box-sizing: border-box; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 10px 12px; font-family: var(--mono); font-size: 13px; }
+.move > .btn { margin-top: 14px; }
+.move textarea { margin: 12px 0; resize: vertical; word-break: break-all; }
+.move-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.move ol { padding-left: 22px; margin: 8px 0 0; }
+.move ol .mono { word-break: break-all; }
+.move-qr { margin: 12px 0 0; }
+.move-qr[hidden] { display: none; }
+.move-qr-frame { background: #fff; border-radius: var(--r-sm); padding: 8px; max-width: 320px; }
+.move-qr-frame svg { display: block; width: 100%; height: auto; }
+.testnet-note { color: var(--accent); }

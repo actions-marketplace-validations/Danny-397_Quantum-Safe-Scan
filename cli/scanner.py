@@ -136,19 +136,38 @@ RULES: list[Rule] = [
        r"\brsa[\s_\-]?4096\b|\b4096\b\s*(?:bit)?\s*rsa\b"),
     _r("rsa", "RSA", RISK_HIGH,
        "RSA public-key cryptography is broken by Shor's algorithm.",
-       r"\bRSA\b|generate_private_key.*rsa|crypto\.generateKeyPair(?:Sync)?\(\s*['\"]rsa['\"]|rsa\.GenerateKey|OpenSSL::PKey::RSA|RSACryptoServiceProvider|openssl_pkey_new|RsaKeyParameters"),
+       r"\bRSA\b|generate_private_key.*rsa|crypto\.generateKeyPair(?:Sync)?\(\s*['\"]rsa['\"]|rsa\.GenerateKey|OpenSSL::PKey::RSA|RSACryptoServiceProvider|openssl_pkey_new|RsaKeyParameters"
+       # Key classes and modules: RSAKey (paramiko), RSAPrivateKey / RSAPublicKey
+       # (cryptography), paramiko.rsakey. Found missing by the recall sample.
+       r"|\bRSA(?:Private|Public)?Key"),
     _r("ecc", "ECDSA", RISK_HIGH,
        "ECDSA signatures are broken by Shor's algorithm.",
-       r"\bECDSA\b|ecdsa\b"),
+       r"\bECDSA\b|ecdsa\b|\bECDSA(?:Private|Public)?Key"),
     _r("ecc", "ECDH", RISK_HIGH,
        "ECDH key exchange is broken by Shor's algorithm.",
        r"\bECDH\b|ecdh\b"),
     _r("ecc", "ECC", RISK_HIGH,
        "Elliptic-curve cryptography is broken by Shor's algorithm.",
-       r"\bECC\b|elliptic[\s_\-]?curve|EllipticCurve|ec\.generate_private_key|crypto/ecdsa|secp256[rk]1|prime256v1|NIST P-256"),
+       r"\bECC\b|elliptic[\s_\-]?curve|EllipticCurve|ec\.generate_private_key|crypto/ecdsa|secp256[rk]1|prime256v1|NIST P-256"
+       # Curve25519 / Curve448 in any spelling: X25519PrivateKey, Ed25519Key,
+       # import_x25519_private_key, ssh-ed25519. Not preceded by a letter or
+       # digit, so an underscore-joined name still counts.
+       r"|(?<![a-z0-9])(?:x|ed)(?:25519|448)(?![0-9])|\bEC(?:Private|Public)Key"),
+    # Bitcoin / Ethereum wallet keys (secp256k1). Library identifiers, since a
+    # wallet rarely names the curve: coincurve, eth_account, bitcoinlib,
+    # python-bitcoinlib, bitcoinjs ECPair, ethers / web3 accounts, noble, btcec.
+    # Not Account.create / account.sign_in: every web framework's ORM spells it
+    # that way, and an eth_account file is already caught by its import.
+    _r("wallet", "secp256k1 (wallet keys)", RISK_HIGH,
+       "Bitcoin and Ethereum keys are secp256k1 elliptic-curve keys; Shor's algorithm "
+       "recovers the private key from a public key that has appeared on-chain.",
+       r"\bcoincurve\b|\beth_account\b|\beth_keys\b|\bbitcoinlib\b|\bbitcoin\.(?:wallet|core\.key)\b"
+       r"|\bECPair(?:Factory)?\b|\bethers\.Wallet\b|\bWallet\.(?:createRandom|fromMnemonic|fromPhrase)\b"
+       r"|\bweb3\.eth\.accounts?\.(?:create|sign\w*|privateKeyToAccount)\b|\bAccount\.(?:from_key|sign_(?:transaction|message|typed_data))\b"
+       r"|\bprivateKeyToAccount\b|\bsecp\.(?:getPublicKey|sign|utils)\b|\bbtcec\b|go-ethereum/crypto"),
     _r("dsa", "DSA", RISK_HIGH,
        "DSA signatures are broken by Shor's algorithm.",
-       r"\bDSA\b|dsa\.generate_private_key|crypto/dsa"),
+       r"\bDSA\b|dsa\.generate_private_key|crypto/dsa|\bDSA(?:Private|Public)?Key|\bDSSKey\b"),
     _r("dh", "Diffie-Hellman", RISK_HIGH,
        "Classic Diffie-Hellman key exchange is broken by Shor's algorithm.",
        r"\bDiffie[\s\-]?Hellman\b|\bDH\b|dh\.generate_parameters|DHParameterSpec|crypto/dh"),
@@ -534,6 +553,8 @@ _ALGO_INFO: dict[str, tuple[str, str, str]] = {
     "rsa": ("RSA", RISK_HIGH, "RSA public-key cryptography is broken by Shor's algorithm."),
     "ecc": ("ECC", RISK_HIGH, "Elliptic-curve cryptography is broken by Shor's algorithm."),
     "dsa": ("DSA", RISK_HIGH, "DSA signatures are broken by Shor's algorithm."),
+    "wallet": ("secp256k1 (wallet keys)", RISK_HIGH,
+               "Bitcoin and Ethereum keys are secp256k1 elliptic-curve keys, broken by Shor's algorithm."),
     "dh": ("Diffie-Hellman", RISK_HIGH, "Classic Diffie-Hellman key exchange is broken by Shor's algorithm."),
     "md5": ("MD5", RISK_HIGH, "MD5 is collision-broken and weakened by Grover's algorithm."),
     "sha1": ("SHA-1", RISK_HIGH, "SHA-1 is collision-broken and weakened by Grover's algorithm."),
@@ -614,6 +635,86 @@ def _string_arg_scan(orig_lines: list[str], masked_lines: list[str],
     return findings
 
 
+# --------------------------------------------------------------------------- #
+# Identifier literals
+# --------------------------------------------------------------------------- #
+#
+# Some string literals are not prose but the algorithm's own wire name: SSH key
+# and kex types ("ssh-rsa", "rsa-sha2-256", "ecdsa-sha2-nistp256"), JOSE values
+# ("kty": "RSA", "alg": "RS256", "crv": "P-256"), curve names. Masking strings
+# hid every one of them (the recall sample on real code missed paramiko's key
+# negotiation and PyJWT's JWKs this way). A literal counts only when its whole
+# content is one of these identifiers, so a sentence that mentions RSA stays out.
+
+_ID_LITERALS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"ssh-rsa(?:-cert-v01@openssh\.com)?|rsa-sha2-(?:256|512)(?:-cert-v01@openssh\.com)?"
+                r"|(?i:rsa)|RS(?:256|384|512)|PS(?:256|384|512)|RSA-OAEP(?:-256)?|RSA1_5"), "rsa"),
+    (re.compile(r"ecdsa-sha2-nistp(?:256|384|521)(?:-cert-v01@openssh\.com)?|ssh-ed(?:25519|448)(?:-cert-v01@openssh\.com)?"
+                r"|(?i:ecdsa|ecdh)|EC|ES(?:256K?|384|512)|EdDSA|(?i:ed25519|ed448|x25519|x448)"
+                r"|ECDH-ES(?:\+A(?:128|192|256)KW)?|P-(?:256|384|521)|secp(?:256[rk]1|384r1|521r1)|prime256v1"
+                r"|ecdh-sha2-nistp(?:256|384|521)|curve25519-sha256(?:@libssh\.org)?|curve448-sha512"), "ecc"),
+    (re.compile(r"ssh-dss|(?i:dsa)"), "dsa"),
+    (re.compile(r"diffie-hellman-group[\w-]*|DH|ffdhe(?:2048|3072|4096|6144|8192)"), "dh"),
+    (re.compile(r"(?i:md5)|MD5-sess|hmac-md5(?:-96)?"), "md5"),
+    (re.compile(r"(?i:sha-?1)|SHA1-sess|hmac-sha1(?:-96)?"), "sha1"),
+]
+_PY_STRING_PREFIX = re.compile(r"^[rRbBuU]{0,2}(['\"])")
+_QUOTED_ID_RE = re.compile(r"(['\"`])([A-Za-z0-9@._+\-]{2,48})\1")
+
+
+def _id_literal_family(value: str) -> str | None:
+    for pattern, family in _ID_LITERALS:
+        if pattern.fullmatch(value):
+            return family
+    return None
+
+
+def _id_literal_finding(family: str, rel_path: str, lineno: int, snippet: str) -> Finding:
+    algo, risk, why = _ALGO_INFO[family]
+    return Finding(rel_path, lineno, algo, risk, why, family, snippet=snippet, confidence="high")
+
+
+def _id_literal_scan_python(source: str, rel_path: str, lines: list[str]) -> list[Finding]:
+    findings: list[Finding] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type != tokenize.STRING or not _PY_STRING_PREFIX.match(tok.string):
+                continue  # f-strings and multi-part tokens are never a bare identifier
+            try:
+                value = ast.literal_eval(tok.string)
+            except (ValueError, SyntaxError):
+                continue
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            if not isinstance(value, str) or "\n" in value:
+                continue
+            family = _id_literal_family(value)
+            if family:
+                row = tok.start[0]
+                snippet = lines[row - 1].strip() if 0 < row <= len(lines) else ""
+                findings.append(_id_literal_finding(family, rel_path, row, snippet))
+    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
+        pass
+    return findings
+
+
+def _id_literal_scan_generic(orig_lines: list[str], masked_lines: list[str],
+                             lang: str, rel_path: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for idx, orig in enumerate(orig_lines):
+        masked = masked_lines[idx] if idx < len(masked_lines) else orig
+        if not masked.strip():
+            continue  # the whole line was comment
+        cut = _comment_start(orig, lang)
+        for m in _QUOTED_ID_RE.finditer(orig):
+            if cut is not None and m.start() >= cut:
+                break
+            family = _id_literal_family(m.group(2))
+            if family:
+                findings.append(_id_literal_finding(family, rel_path, idx + 1, orig.strip()))
+    return findings
+
+
 def _comment_start(line: str, lang: str) -> int | None:
     """Column where a line comment begins, or None. Used to reject trailing-comment
     matches without a full re-lex (the protocol tokens are the only consumer)."""
@@ -648,6 +749,8 @@ def _regex_scan(match_lines: list[str], orig_lines: list[str],
         line = raw.rstrip("\n")
         if not line.strip() or _is_comment_line(line, lang):
             continue
+        if lang == "python" and _PY_TEST_NAME_RE.match(line):
+            continue  # "def test_md5_digest(...)" names a test; it selects nothing
         orig = orig_lines[i - 1].strip() if i - 1 < len(orig_lines) else line.strip()
         for rule in RULES:
             if rule.languages and lang not in rule.languages:
@@ -683,23 +786,47 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
 # --------------------------------------------------------------------------- #
 
 
+def _count(stats: dict | None, group: str, key: str) -> None:
+    if stats is not None:
+        bucket = stats.setdefault(group, {})
+        bucket[key] = bucket.get(key, 0) + 1
+
+
+def _inside(abs_path: str, root: str) -> bool:
+    """True for a regular file that really lives under ``root``.
+
+    A scanned repository is untrusted and can contain symlinks. One pointing at
+    /dev/zero reads forever (its size is 0, so the size cap passes it), and one
+    pointing at /etc or /proc would scan this machine instead of the repository.
+    """
+    real, base = os.path.realpath(abs_path), os.path.realpath(root)
+    return os.path.isfile(real) and os.path.commonpath([real, base]) == base
+
+
 def scan_file(abs_path: str, rel_path: str, mask_strings: bool = True,
-              taint: bool = False) -> list[Finding]:
+              taint: bool = False, stats: dict | None = None) -> list[Finding]:
+    """Scan one file. ``stats``, when given, records whether the file was
+    scanned (per language) or skipped (per reason) for the report's coverage."""
     ext = os.path.splitext(abs_path)[1].lower()
     lang = EXT_TO_LANG.get(ext)
     if lang is None:
+        _count(stats, "skipped", "unsupported_type")
         return []
     try:
         if os.path.getsize(abs_path) > _MAX_FILE_BYTES:
+            _count(stats, "skipped", "too_large")
             return []
         with open(abs_path, "r", encoding="utf-8", errors="ignore") as fh:
             source = fh.read()
     except (OSError, UnicodeError):
+        _count(stats, "skipped", "unreadable")
         return []
 
     lines = source.splitlines()
     if _looks_minified(os.path.basename(abs_path), lines):
+        _count(stats, "skipped", "minified")
         return []
+    _count(stats, "languages", lang)
 
     # Usage-awareness: mask string/comment *content* so the regex engine ignores
     # crypto keywords that live in prose. Python uses precise tokenizer masking
@@ -716,6 +843,8 @@ def scan_file(abs_path: str, rel_path: str, mask_strings: bool = True,
     findings = _regex_scan(match_lines, lines, lang, rel_path)
     if lang == "python":
         findings += _ast_scan_python(source, rel_path, lines)
+        if mask_strings:
+            findings += _id_literal_scan_python(source, rel_path, lines)
         if taint:
             # Interprocedural data-flow pass: crypto reached through wrappers.
             from .taint import taint_scan_python
@@ -724,6 +853,26 @@ def scan_file(abs_path: str, rel_path: str, mask_strings: bool = True,
         # Recover genuine crypto usages whose algorithm was named inside a
         # (now-masked) string literal — e.g. getInstance("SHA-1").
         findings += _string_arg_scan(lines, match_lines, lang, rel_path)
+        findings += _id_literal_scan_generic(lines, match_lines, lang, rel_path)
+
+    # A post-quantum hybrid (ML-KEM-768 + X25519, X25519Kyber768) is the
+    # migration target, not exposure: its classical half is there on purpose.
+    # Flagging it HIGH would tell users to replace the fix. The TLS scanner
+    # already treats X25519MLKEM768 as quantum-safe; the code scanner agrees.
+    if findings:
+        findings = [
+            f for f in findings
+            if not (f.family == "ecc" and 0 < f.line_number <= len(lines)
+                    and _PQ_HYBRID_RE.search(lines[f.line_number - 1]))
+        ]
+    # Identifier literals in an algorithm-disable list name what is turned OFF
+    # (paramiko's disabled_algorithms), the same mitigation OP_NO_* flags are.
+    if findings:
+        findings = [
+            f for f in findings
+            if not (0 < f.line_number <= len(lines)
+                    and _DISABLE_RE.search(lines[f.line_number - 1]))
+        ]
 
     # Honor inline suppressions: a line containing "quantumsafe: ignore".
     if findings:
@@ -733,6 +882,10 @@ def scan_file(abs_path: str, rel_path: str, mask_strings: bool = True,
         ]
     return _dedupe(findings)
 
+
+_PY_TEST_NAME_RE = re.compile(r"\s*(?:async\s+def|def|class)\s+(?:test_?|Test)\w*\s*[(:]")
+_PQ_HYBRID_RE = re.compile(r"ml[-_]?kem|kyber", re.IGNORECASE)
+_DISABLE_RE = re.compile(r"\bdisabled?_(?:algorithms|algos|ciphers|kex|keys|macs)\b", re.IGNORECASE)
 
 # Inline suppression marker, e.g.  key = rsa.generate(...)  # quantumsafe: ignore
 _SUPPRESS_RE = re.compile(r"quantumsafe:\s*ignore", re.IGNORECASE)
@@ -747,7 +900,8 @@ def _is_excluded(rel_path: str, patterns: list[str] | None) -> bool:
 
 def scan_path(path: str, exclude: list[str] | None = None,
               mask_strings: bool = True, taint: bool = False,
-              scan_deps: bool = False, reachability: bool = False) -> list[Finding]:
+              scan_deps: bool = False, reachability: bool = False,
+              coverage: dict | None = None) -> list[Finding]:
     """Recursively scan a local directory (or single file) for vulnerabilities.
 
     ``exclude`` is an optional list of glob patterns (matched against the path
@@ -761,15 +915,19 @@ def scan_path(path: str, exclude: list[str] | None = None,
     quantum-vulnerable crypto libraries, producing dependency-origin findings for
     the CBOM. ``reachability`` (default off) labels each source finding as
     ``reachable`` / ``test/example`` / ``unreferenced`` so reports can rank
-    exploitable findings above noise.
+    exploitable findings above noise. ``coverage``, when given, is filled with
+    what was scanned, skipped and run (see ``reporter.build_report``).
     """
     path = os.path.abspath(path)
+    if coverage is not None:
+        coverage.update(languages={}, skipped={}, passes={
+            "dependencies": scan_deps, "taint": taint, "reachability": reachability})
     if not os.path.exists(path):
         raise FileNotFoundError(f"Path does not exist: {path}")
 
     findings: list[Finding] = []
     if os.path.isfile(path):
-        findings = scan_file(path, os.path.basename(path), mask_strings, taint)
+        findings = scan_file(path, os.path.basename(path), mask_strings, taint, coverage)
     else:
         for root, dirs, files in os.walk(path):
             dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
@@ -777,8 +935,12 @@ def scan_path(path: str, exclude: list[str] | None = None,
                 abs_path = os.path.join(root, name)
                 rel_path = os.path.relpath(abs_path, path).replace(os.sep, "/")
                 if _is_excluded(rel_path, exclude):
+                    _count(coverage, "skipped", "excluded")
                     continue
-                findings.extend(scan_file(abs_path, rel_path, mask_strings, taint))
+                if not _inside(abs_path, path):
+                    _count(coverage, "skipped", "unreadable")
+                    continue
+                findings.extend(scan_file(abs_path, rel_path, mask_strings, taint, coverage))
 
     if taint and os.path.isdir(path):
         # Whole-program pass: crypto reached through a wrapper in *another* file.
@@ -816,7 +978,8 @@ def _validate_repo_url(url: str) -> str:
 
 
 def scan_repo(url: str, exclude: list[str] | None = None, taint: bool = False,
-              scan_deps: bool = False, reachability: bool = False) -> list[Finding]:
+              scan_deps: bool = False, reachability: bool = False,
+              coverage: dict | None = None) -> list[Finding]:
     """Shallow-clone a public GitHub repo to a temp dir, scan it, then clean up."""
     url = _validate_repo_url(url)
     if shutil.which("git") is None:
@@ -829,8 +992,12 @@ def scan_repo(url: str, exclude: list[str] | None = None, taint: bool = False,
             capture_output=True, text=True, timeout=180,
         )
         if result.returncode != 0:
+            # GitHub asks for a login when a repo is private or doesn't exist.
+            if "could not read Username" in result.stderr or "not found" in result.stderr.lower():
+                raise ValueError("Repository not found. Check the URL; private repositories "
+                                 "can't be scanned by link, so upload a .zip instead.")
             raise RuntimeError(f"Failed to clone repository: {result.stderr.strip()}")
         return scan_path(tmp, exclude=exclude, taint=taint, scan_deps=scan_deps,
-                         reachability=reachability)
+                         reachability=reachability, coverage=coverage)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

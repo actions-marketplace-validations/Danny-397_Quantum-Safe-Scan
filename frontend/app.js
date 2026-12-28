@@ -1,3 +1,16 @@
+// Render suspends free backends when the month's shared free hours run out, and
+// resumes them on the 1st (UTC). Only shown while the backend can't be reached,
+// and only as one possible cause: a restarting deploy, a Render outage or the
+// reader's own connection look the same from here.
+function pausedUntil() {
+  const now = new Date()
+  const when = now.getUTCDate() === 1 ? 'later today'
+    : 'on ' + new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
+  return 'It may be restarting, so try again in a few minutes. If this month’s free hosting hours ' +
+    'have run out, it comes back on its own ' + when + '.'
+}
+
 /* QuantumSafe dashboard front-end.
    One script for every page; it dispatches on the current document. */
 
@@ -50,6 +63,44 @@
     el.style.display = "block";
   }
   function hideMsg(el) { if (el) el.style.display = "none"; }
+
+  // Progress bar with a percentage beside it, shown under a scan's message.
+  // A scan is one request and the server reports no progress, so this is an
+  // estimate: it eases toward 95% on a time curve (63% at `tau` ms) and only
+  // reaches 100% when the result actually arrives. Returns done(ok).
+  function scanProgress(afterEl, tau) {
+    if (!afterEl) return () => {};
+    let bar = afterEl.nextElementSibling;
+    if (!bar || !bar.classList.contains("scan-progress")) {
+      bar = document.createElement("div");
+      bar.className = "scan-progress";
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-label", "Scan progress (estimated)");
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", "100");
+      bar.innerHTML = '<div class="scan-progress-track"><div class="scan-progress-fill"></div></div>' +
+        '<span class="scan-progress-pct">0%</span>';
+      afterEl.after(bar);
+    }
+    const fill = bar.querySelector(".scan-progress-fill");
+    const pct = bar.querySelector(".scan-progress-pct");
+    const set = (v) => {
+      const n = Math.round(v);
+      fill.style.width = n + "%";
+      pct.textContent = n + "%";
+      bar.setAttribute("aria-valuenow", String(n));
+    };
+    clearTimeout(bar._hide);
+    bar.hidden = false;
+    set(0);
+    const t0 = Date.now();
+    const tick = setInterval(() => set(95 * (1 - Math.exp(-(Date.now() - t0) / tau))), 200);
+    return (ok) => {
+      clearInterval(tick);
+      if (ok) { set(100); bar._hide = setTimeout(() => { bar.hidden = true; }, 700); }
+      else bar.hidden = true;
+    };
+  }
 
   // Fill a table body with shimmering skeleton rows while data loads.
   function skelRows(tbody, rows = 5, cols = 5) {
@@ -333,7 +384,8 @@
 
     function render(snip) {
       const res = scanDemo(snip.code);
-      const band = res.score <= 30 ? "Low" : res.score <= 60 ? "Medium"
+      // A HIGH finding is never "Low" (cli/scorer.py risk_band).
+      const band = res.score <= 30 && !res.counts.HIGH ? "Low" : res.score <= 60 ? "Medium"
         : res.score <= 80 ? "High" : "Critical";
       fileEl.textContent = snip.file;
       codeEl.innerHTML = codeHTML(snip.code, res.findings);
@@ -341,7 +393,7 @@
       bandEl.className = "score-band";
       msgEl.textContent = BAND_MEANING[band] || "";
       scoreEl.className = "score-big mono band-" + band;
-      scaleEl.innerHTML = scaleHTML(res.score);
+      scaleEl.innerHTML = scaleHTML(res.score, band);
       hi.textContent = res.counts.HIGH; me.textContent = res.counts.MEDIUM; lo.textContent = res.counts.LOW;
       // Make the freshly-rendered tier cards keyboard-focusable.
       scaleEl.querySelectorAll(".tier").forEach((t) => {
@@ -471,9 +523,9 @@
     return { findings, counts, score: Math.min(100, score) };
   }
 
-  function demoBand(score) {
+  function demoBand(score, high) {
     if (score === 0) return ["No risk detected", "var(--safe)"];
-    if (score <= 30) return ["Low risk", "var(--safe)"];
+    if (score <= 30 && !high) return ["Low risk", "var(--safe)"];
     if (score <= 60) return ["Medium risk", "var(--warning)"];
     if (score <= 80) return ["High risk", "var(--high)"];
     return ["Critical risk", "var(--danger)"];
@@ -501,9 +553,11 @@
     High: "prioritize migration",
     Critical: "immediate action required",
   };
-  function scaleHTML(score) {
+  const BAND_TIER = { Low: "low", Medium: "med", High: "high", Critical: "crit" };
+  function scaleHTML(score, band) {
     const x = Math.max(0, Math.min(100, Number(score) || 0));
-    const active = x <= 30 ? "low" : x <= 60 ? "med" : x <= 80 ? "high" : "crit";
+    // Light the band actually shown: a HIGH finding lifts a 0-30 score to Medium.
+    const active = BAND_TIER[band] || (x <= 30 ? "low" : x <= 60 ? "med" : x <= 80 ? "high" : "crit");
     const tier = (key, range, name) =>
       `<div class="tier t-${key}${active === key ? " on" : ""}">` +
       `<span class="tier-range">${range}</span><span class="tier-name">${name}</span></div>`;
@@ -518,13 +572,14 @@
     const b = $(ids.band);
     if (b) { b.innerHTML = `<span class="band-${band}">${band} risk</span>`; b.className = "score-band"; }
     const m = $(ids.meaning);
-    if (m) m.textContent = BAND_MEANING[band] || "";
+    if (m) m.textContent = (BAND_MEANING[band] || "") +
+      (band === "Medium" && score <= 30 ? " (any HIGH finding rates at least Medium, whatever the score)" : "");
     const sc = $(ids.scale);
-    if (sc) sc.innerHTML = scaleHTML(score);
+    if (sc) sc.innerHTML = scaleHTML(score, band);
   }
 
   function paintDemo(findings, counts, score, emptyMsg) {
-    const [bandText, color] = demoBand(score);
+    const [bandText, color] = demoBand(score, counts.HIGH);
     animateScore(score);
     const scoreEl = $("#demo-score");
     if (scoreEl) scoreEl.style.color = color;
@@ -660,6 +715,14 @@
       <span class="muted">— ${s.high || 0} high, ${s.medium || 0} medium,
       ${s.low || 0} low</span></div>`;
 
+    const fix = !pq && (report.findings || []).map((f) => f.fix || {})
+      .find((x) => x.after && x.after.indexOf("X25519MLKEM768") >= 0);
+    if (fix) {
+      html += `<div class="tls-fix"><b>How to fix:</b> ${esc(fix.action)}
+        <pre class="mono">${esc(fix.after)}</pre><p class="muted">${esc(fix.guidance)}</p></div>`;
+    }
+    if (report.scope) html += `<p class="muted tls-scope">${esc(report.scope)}</p>`;
+
     box.innerHTML = html;
     box.hidden = false;
   }
@@ -676,6 +739,8 @@
     }
     setLoading(btn, true, "Scanning");
     if (msg) msg.textContent = "Opening one TLS handshake…";
+    const progress = scanProgress(msg, 4000);
+    let ok = false;
     const call = () => api("/api/v1/scan-url", {
       noAuth: true, noRedirect: true, json: { url: target },
     });
@@ -692,6 +757,7 @@
         d = await call();
       }
       paintTlsResult(d.report);
+      ok = true;
       if (msg) msg.textContent = "";
     } catch (err) {
       const box = $("#url-scan-result");
@@ -702,6 +768,7 @@
           : "Could not scan that host right now.";
       }
     } finally {
+      progress(ok);
       setLoading(btn, false);
     }
   }
@@ -818,6 +885,8 @@
 
     if (resetToken) show("reset");
     else show(params.get("mode") || "login");
+    if (params.get("verified") === "1") showMsg(msg, "Email verified. You can sign in now.", "success");
+    else if (params.get("verified") === "0") showMsg(msg, "That verification link is invalid or was already used. Sign in to continue.");
 
     // switch links
     $$("[data-go]").forEach((a) =>
@@ -1167,6 +1236,7 @@
     if (!repo && !file) { showMsg(msgEl, "Provide a GitHub URL or a .zip file."); return; }
     setLoading(btn, true, "Scanning");
     showMsg(msgEl, "Waking the scanner…", "success");
+    const bar = scanProgress(msgEl, 20000);
     const stopProgress = stagedProgress(msgEl, [
       { after: 2500, text: "Cloning and analyzing your code…" },
       { after: 12000, text: "First scan of the day can take ~40s while the server wakes up — hang tight." },
@@ -1181,8 +1251,9 @@
       await api("/health", { noAuth: true, noRedirect: true, timeoutMs: 70000 });
     } catch (_) {
       stopProgress();
+      bar(false);
       showMsg(msgEl,
-        "The hosted repo scanner is offline right now. The snippet scanner on the home page" +
+        "The hosted repo scanner is offline right now. " + pausedUntil() + " The snippet scanner on the home page" +
         " runs entirely in your browser and still works, and the full scanner runs locally:" +
         " pip install quantumsafe-scan");
       setLoading(btn, false);
@@ -1203,6 +1274,7 @@
         res = await api("/api/v1/scan", { method: "POST", json: { repo_url: repo }, noRedirect: true, timeoutMs: SCAN_TIMEOUT_MS });
       }
       stopProgress();
+      bar(true);
       if (res.scan_id) {
         location.href = "scan.html?id=" + res.scan_id;   // saved to the account
       } else {
@@ -1211,6 +1283,7 @@
       }
     } catch (err) {
       stopProgress();
+      bar(false);
       showMsg(msgEl, err.message);
       setLoading(btn, false);
     }
@@ -1347,6 +1420,7 @@
         renderScanDetail({
           risk_score: scan.risk_score, risk_band: scan.risk_band, target: scan.repo_url,
           created_at: scan.created_at, summary: scan.summary, findings: scan.findings,
+          cnsa2: scan.cnsa2, coverage: scan.coverage,
         });
         $$("[data-export]").forEach((b) =>
           b.addEventListener("click", () => downloadExport(b.dataset.export, { id })));
@@ -1374,10 +1448,35 @@
       risk_score: report.risk_score, risk_band: report.risk_band,
       target: report.target || held.target, created_at: report.generated_at,
       summary: report.summary, findings: report.findings,
+      cnsa2: report.cnsa2, coverage: report.coverage,
     });
     $$("[data-export]").forEach((b) =>
       b.addEventListener("click", () => downloadExport(b.dataset.export, { report })));
     wireSaveBanner(report);
+  }
+
+  // CNSA 2.0 count and the coverage limits. Text only: coverage can come from a CLI upload.
+  function renderAssurance(cnsa2, coverage) {
+    const c = $("#sd-cnsa2"), v = $("#sd-coverage");
+    if (c) c.hidden = !cnsa2;
+    if (c && cnsa2) {
+      const n = cnsa2.not_allowed;
+      $("#sd-cnsa2-line").textContent = n
+        ? `${n} finding${n === 1 ? " uses" : "s use"} algorithms CNSA 2.0 does not allow: ${cnsa2.algorithms.join(", ")}.`
+        : "No findings use algorithms outside CNSA 2.0.";
+      $("#sd-cnsa2-line").className = n ? "high" : "low";
+      $("#sd-cnsa2-note").textContent = cnsa2.note
+        + (cnsa2.check_parameters ? ` ${cnsa2.check_parameters} post-quantum finding(s) pass only at ML-KEM-1024 / ML-DSA-87.` : "");
+    }
+    if (v) v.hidden = !coverage;
+    if (v && coverage) {
+      const langs = Object.entries(coverage.languages || {}).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+      const skipped = Object.entries(coverage.skipped || {}).map(([k, n]) => `${n} ${k.replace(/_/g, " ")}`).join(", ") || "none";
+      $("#sd-coverage-line").textContent = `${coverage.files_scanned} file${coverage.files_scanned === 1 ? "" : "s"} scanned (${langs}). Skipped: ${skipped}.`;
+      const ul = $("#sd-coverage-gaps"); ul.innerHTML = "";
+      (coverage.not_inspected || []).forEach((t) => { const li = document.createElement("li"); li.textContent = t; ul.append(li); });
+      $("#sd-coverage-note").textContent = coverage.note || "";
+    }
   }
 
   function renderScanDetail(scan) {
@@ -1388,6 +1487,7 @@
     $("#sd-high").textContent = scan.summary.high;
     $("#sd-med").textContent = scan.summary.medium;
     $("#sd-low").textContent = scan.summary.low;
+    renderAssurance(scan.cnsa2, scan.coverage);
     sdCache = scan.findings || [];
     sdAlgo = null;
     initHorizon(sdCache);

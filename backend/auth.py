@@ -11,10 +11,13 @@ import datetime as dt
 import functools
 import hashlib
 import secrets
+import socket
+import threading
 
-from flask import Blueprint, current_app, g, jsonify, request, url_for
+from flask import Blueprint, current_app, g, jsonify, redirect, request, url_for
 from flask_jwt_extended import (
     create_access_token,
+    get_jwt,
     get_jwt_identity,
     jwt_required,
     verify_jwt_in_request,
@@ -65,25 +68,65 @@ def _valid_email(email: str) -> bool:
         return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email or ""))
 
 
+def _use_reachable_mail_port(app) -> None:
+    """Switch from 587 to 2525 when the host blocks 587.
+
+    Render's free plan drops outbound 25, 465 and 587, so every email was lost
+    there. Brevo, SendGrid, Mailgun and Postmark all accept mail on 2525 too.
+    """
+    state = app.extensions["mail"]
+    if state.port != 587:
+        return
+    try:
+        socket.create_connection((state.server, 587), timeout=5).close()
+    except OSError:
+        state.port = 2525
+
+
 def send_email(subject: str, recipient: str, body: str) -> None:
-    """Send an email, or log it to the console when SMTP isn't configured (dev)."""
+    """Send an email, or log it to the console when SMTP isn't configured (dev).
+
+    Sent from a background thread: the mail server can take minutes to answer or
+    time out, and registration used to wait for it, so the page gave up and
+    reported a failure for an account that had been created.
+    """
     if not current_app.config.get("MAIL_SERVER"):
         current_app.logger.info("[email:dev] To: %s | %s\n%s", recipient, subject, body)
         return
     from flask_mail import Message
     msg = Message(subject=subject, recipients=[recipient], body=body)
-    try:
-        mail.send(msg)
-    except Exception as exc:  # don't fail the request if email delivery hiccups
-        current_app.logger.warning("Email send failed: %s", exc)
+    app = current_app._get_current_object()
+
+    def deliver():
+        with app.app_context():
+            try:
+                _use_reachable_mail_port(app)
+                mail.send(msg)
+            except Exception as exc:
+                app.logger.warning("Email send failed via %s:%s: %s", app.config["MAIL_SERVER"],
+                                   app.extensions["mail"].port, exc)
+
+    threading.Thread(target=deliver, daemon=True, name="send-email").start()
 
 
 def current_user() -> User | None:
-    """Resolve the User from a verified JWT identity."""
+    """Resolve the User from a verified JWT identity.
+
+    The token must carry the current password's stamp, so resetting a password
+    signs out every session opened with the old one, a thief's included.
+    """
     identity = get_jwt_identity()
     if identity is None:
         return None
-    return db.session.get(User, int(identity))
+    user = db.session.get(User, int(identity))
+    if user is None or get_jwt().get("pw") != _password_stamp(user):
+        return None
+    return user
+
+
+def _access_token(user: User) -> str:
+    return create_access_token(identity=str(user.id),
+                               additional_claims={"pw": _password_stamp(user)})
 
 
 def optional_user() -> User | None:
@@ -179,7 +222,7 @@ def register():
         f"Welcome to QuantumSafe!\n\nVerify your email:\n{verify_url}\n",
     )
 
-    token = create_access_token(identity=str(user.id))
+    token = _access_token(user)
     return jsonify({
         "token": token,
         "user": user.to_dict(),
@@ -198,7 +241,7 @@ def login():
     if user is None or not verify_password(password, user.password_hash):
         return jsonify({"error": "Invalid email or password."}), 401
 
-    token = create_access_token(identity=str(user.id))
+    token = _access_token(user)
     return jsonify({"token": token, "user": user.to_dict()})
 
 
@@ -206,12 +249,14 @@ def login():
 def verify_email():
     token = request.args.get("token", "")
     user = User.query.filter_by(verification_token=token).first() if token else None
+    # People click this from an email, so land them on the sign-in page, not raw JSON.
+    login_url = f"{current_app.config['DASHBOARD_URL']}/login.html"
     if user is None:
-        return jsonify({"error": "Invalid or expired verification token."}), 400
+        return redirect(f"{login_url}?verified=0")
     user.email_verified = True
     user.verification_token = None
     db.session.commit()
-    return jsonify({"message": "Email verified. You can now sign in to the dashboard."})
+    return redirect(f"{login_url}?verified=1")
 
 
 @auth_bp.route("/forgot", methods=["POST"])
@@ -254,6 +299,7 @@ def reset_password():
     if user is None or claims.get("pw") != _password_stamp(user):
         return jsonify({"error": "Invalid reset link."}), 400
     user.password_hash = hash_password(password)
+    user.email_verified = True  # the link was emailed, so opening it proves the address
     db.session.commit()
     return jsonify({"message": "Password updated. You can now sign in."})
 

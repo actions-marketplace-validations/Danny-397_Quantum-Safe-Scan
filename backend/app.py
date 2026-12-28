@@ -120,6 +120,7 @@ def _ensure_user_columns() -> None:
         "terms_accepted_at": ts,
     }
     obsolete = ("plan", "stripe_customer_id")  # removed from the model
+    wanted_scans = {"coverage_json": "TEXT"}
 
     # 1) Add missing columns.
     try:
@@ -130,6 +131,12 @@ def _ensure_user_columns() -> None:
         missing = {c: ddl for c, ddl in wanted.items() if c not in existing}
         for col, ddl in missing.items():
             db.session.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
+        if "scans" in insp.get_table_names():
+            have = {c["name"] for c in insp.get_columns("scans")}
+            for col, ddl in wanted_scans.items():
+                if col not in have:
+                    db.session.execute(text(f"ALTER TABLE scans ADD COLUMN {col} {ddl}"))
+                    missing[col] = ddl
         if missing:
             db.session.commit()
             log.info("Schema self-heal added columns: %s", ", ".join(missing))
@@ -157,4 +164,4 @@ app = create_app()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    app.run(host="127.0.0.1", port=port, debug=True)  # debugger runs code: keep it off the network
